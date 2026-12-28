@@ -1,0 +1,248 @@
+@import "tailwindcss";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/atkinson-hyperlegible-mono";
+@import "@fontsource-variable/mona-sans/standard.css";
+
+/* Plum and lilac swap places between the themes. */
+@theme {
+	--font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+	--font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace;
+	--font-display: "Mona Sans Variable", "Arial Narrow", system-ui, sans-serif;
+
+	--color-plum: #2b0f45;
+	--color-lilac: #dcc8f7;
+	--color-field: light-dark(#dcc8f7, #2b0f45);
+	--color-on-field: light-dark(#2b0f45, #f3eafd);
+	--color-on-field-soft: light-dark(#4b2d69, #cfb9e8);
+	--color-frame: light-dark(#2b0f45, #1c0a2e);
+	--color-frame-raised: light-dark(#42205f, #351950);
+	--color-window: light-dark(#2b0f45, #150721);
+	--color-plate: #2b0f45;
+	--color-plate-raised: #42205f;
+	--color-on-plum: #f6effd;
+	--color-on-plum-soft: #c9b4e0;
+	--color-canvas: light-dark(#ffffff, #141019);
+	--color-panel: light-dark(#ffffff, #211a2a);
+	--color-sunken: light-dark(#f2eff5, #241d2d);
+	--color-own: light-dark(#e5d6fa, #4a2572);
+	--color-ink: light-dark(#1d1226, #f3eef8);
+	--color-soft: light-dark(#605369, #ab9db9);
+	--color-line: light-dark(#e2dce8, #352b40);
+	/* Borders of fields and quiet buttons need a contrast of 3:1. */
+	--color-control: light-dark(#85778f, #83758f);
+	--color-action: light-dark(#2b0f45, #dcc8f7);
+	--color-action-hover: light-dark(#4a2170, #ecdffb);
+	--color-on-action: light-dark(#ffffff, #2b0f45);
+	--color-link: light-dark(#6b21a8, #d3b2f8);
+	/* Marks the key and nothing else. */
+	--color-key: #ffe261;
+	--color-on-key: #2b0f45;
+	--color-wait: light-dark(#8a4a00, #ffbd7a);
+	--color-danger: light-dark(#b3261e, #ff9a90);
+	--color-on-danger: light-dark(#ffffff, #2a0b08);
+	--color-person-0: light-dark(#a83a0c, #ffa27c);
+	--color-person-1: light-dark(#0b6b5d, #63d6c1);
+	--color-person-2: light-dark(#1d5bb8, #93bdff);
+	--color-person-3: light-dark(#a3186f, #ff96d0);
+	--color-person-4: light-dark(#466413, #aed477);
+	--color-person-5: light-dark(#7d5410, #dfb588);
+
+	--radius-control: 0.625rem;
+	--radius-plate: 0.875rem;
+	--radius-sheet: 1rem;
+	--radius-stage: 1.25rem;
+	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--shadow-float: 0 0.75rem 2.25rem rgb(20 5 35 / 0.3);
+}
+
+@property --cut {
+	syntax: "<number>";
+	inherits: false;
+	initial-value: 0;
+}
+
+@layer base {
+	:root {
+		color-scheme: light dark;
+		--focus: var(--color-link);
+	}
+
+	body {
+		@apply bg-canvas text-ink antialiased;
+	}
+
+	:focus-visible {
+		outline: 3px solid var(--focus);
+		outline-offset: 2px;
+	}
+
+	/* Gets the focus after navigation, so that screen readers start there. It is not a control. */
+	h1:focus {
+		outline: none;
+	}
+
+	button,
+	summary {
+		cursor: pointer;
+	}
+
+	dialog::backdrop {
+		background: light-dark(rgb(43 15 69 / 0.35), rgb(5 0 10 / 0.6));
+	}
+}
+
+@layer components {
+	/* The key in a room link, drawn as one: # is the bow, and every character cuts one tooth. */
+	.key {
+		@apply font-mono font-semibold text-on-key;
+
+		b {
+			font-weight: inherit;
+			/* Neighbors overlap by a pixel, or gaps show at some zoom levels. */
+			padding: 0.06em 1px 0.6em 0;
+			margin-right: -1px;
+			background: linear-gradient(var(--color-key) 0 0) no-repeat 0 0 / 100%
+				calc(100% - round(var(--cut) * 0.14em, 1px));
+		}
+
+		[data-cut="1"] {
+			--cut: 1;
+		}
+		[data-cut="2"] {
+			--cut: 2;
+		}
+		[data-cut="3"] {
+			--cut: 3;
+		}
+
+		.key-bow {
+			position: relative;
+			padding: 0.34em 0.24em 0.6em 0.42em;
+			margin-right: 0;
+			border-radius: 0.42em 0.14em 0.14em 0.42em;
+		}
+
+		.key-bow + b {
+			padding-left: 0.12em;
+		}
+
+		b:last-child {
+			padding-right: 0.22em;
+			border-radius: 0 0.5em 0 0;
+		}
+
+		/* The part that is missing in a link that was cut off. */
+		.key-gap {
+			display: inline-block;
+			width: min(9.5em, 40%);
+			height: 1.72em;
+			padding: 0;
+			margin: 0 0 0 0.1em;
+			vertical-align: -0.6em;
+			background: none;
+			border: 2px dashed var(--color-on-plum-soft);
+			border-left: 0;
+		}
+	}
+
+	.key-cutting b {
+		@media (prefers-reduced-motion: no-preference) {
+			transition: --cut 260ms var(--ease-out) var(--delay, 0s);
+		}
+	}
+}
+
+@utility display {
+	font-family: var(--font-display);
+	font-weight: 800;
+	font-stretch: 78%;
+	letter-spacing: -0.008em;
+	line-height: 0.96;
+	text-wrap: balance;
+}
+
+@utility room-title {
+	font-family: var(--font-display);
+	font-weight: 750;
+	font-stretch: 82%;
+	line-height: 1.2;
+}
+
+@utility clock {
+	font-family: var(--font-display);
+	font-weight: 450;
+	font-stretch: 96%;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.2;
+}
+
+@utility start-width {
+	width: min(100% - 2.5rem, 77.5rem);
+	margin-inline: auto;
+}
+
+/* Focus rings on plum have to be light. */
+@utility on-plum {
+	--focus: var(--color-lilac);
+}
+
+@utility btn {
+	@apply inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-control px-4.5 py-2 leading-tight font-[650] no-underline transition-[background-color,scale] duration-120 ease-out active:scale-98 motion-reduce:active:scale-100;
+}
+
+@utility btn-primary {
+	@apply btn bg-action text-on-action hover:bg-action-hover;
+}
+
+@utility btn-quiet {
+	@apply btn inset-ring-[1.5px] inset-ring-control hover:bg-sunken;
+}
+
+@utility btn-danger {
+	@apply btn bg-danger text-on-danger;
+}
+
+@utility btn-lilac {
+	@apply btn bg-lilac text-plum hover:bg-[#ecdffb];
+}
+
+@utility btn-plum {
+	@apply btn bg-frame-raised text-on-plum hover:bg-[color-mix(in_oklab,var(--color-frame-raised)_82%,white)];
+}
+
+@utility btn-icon {
+	@apply inline-grid size-11 shrink-0 place-items-center rounded-control hover:bg-current/12;
+}
+
+/* 16px text keeps iOS from zooming in on focus. */
+@utility field {
+	@apply min-h-12 w-full rounded-control border-[1.5px] border-control bg-panel px-3.5 py-2.5 text-base text-ink placeholder:text-soft placeholder:opacity-100 focus-visible:border-(--focus) focus-visible:outline-offset-0 aria-invalid:border-danger;
+}
+
+@utility text-link-plain {
+	@apply text-link underline decoration-1 underline-offset-[0.2em] hover:decoration-2;
+}
+
+@utility message-in {
+	@media (prefers-reduced-motion: no-preference) {
+		transition:
+			opacity 200ms var(--ease-out),
+			translate 200ms var(--ease-out);
+		@starting-style {
+			opacity: 0;
+			translate: 0 0.5rem;
+		}
+	}
+}
+
+@utility dialog-in {
+	@media (prefers-reduced-motion: no-preference) {
+		transition:
+			opacity 200ms var(--ease-out),
+			translate 260ms var(--ease-out);
+		@starting-style {
+			opacity: 0;
+			translate: 0 var(--from, -0.5rem);
+		}
+	}
+}

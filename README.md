@@ -1,24 +1,54 @@
-# Askrella Decentralized Chat
+# Askrella DChat
 
-This is a decentralized end-to-end encrypted chat application built using GunDB. GunDB is a distributed graph database that provides real-time, offline-first, decentralized synchronization and storage.
+Private chat rooms that open with a link. No account, encrypted end to end, built to withstand quantum computers. Made with [TanStack Start](https://tanstack.com/start), React and Tailwind CSS.
 
-Askrella DChat allows users to create their own chat rooms and invite others to join. All messages sent and received in the chat room are encrypted using AES and can only be decrypted by the intended recipient.
+## How it works
 
-The application is designed to be highly secure and private, with no central server storing any user data. Instead, all data is transmitted directly between users and the encryption keys are generated and managed locally on each user’s device.
+A room link looks like `/r/<room name>#<key>`. The key is created in the browser, and browsers never send the part after `#` to a server.
 
-![image](https://user-images.githubusercontent.com/6507938/235147783-ff9320b6-c214-48bc-beb2-810b9025e9c1.png)
+- Every message is signed in the sender's browser (Ed25519 and ML-DSA-65) and encrypted with AES-256-GCM.
+- A small relay stores the encrypted messages and passes them on. It can read neither messages nor names.
+- Every browser keeps an encrypted copy. Rooms can be read offline, and messages written offline are sent later. If a relay loses its data, the browsers bring the history back.
 
-<hr/>
+[SECURITY.md](SECURITY.md) explains the protocol and, just as important, its limits.
 
-![image](https://user-images.githubusercontent.com/6507938/235148754-78ab0dd0-2253-446a-b8e5-bee869d8196f.png)
+## Development
 
-## Configuration
+Needs Node.js 22.18 or newer.
 
-You have to specify a GunDB relay server [here](https://github.com/askrella/askrella-dchat/blob/8ba1cf339df92d97018ac759aea9707dcee278ee/src/pages/ChatPage.tsx#L23) before build & starting.
+```sh
+npm install
+npm run dev
+```
 
-## Available Scripts
+This starts the app on http://localhost:3000 and a relay on ws://localhost:8765.
 
-| Name            | Description                                          |
-| --------------- | ---------------------------------------------------- |
-| `npm run dev`   | Runs the app in the development mode.                |
-| `npm run build` | Builds the app for production to the `build` folder. |
+| Command            | Description                                      |
+| ------------------ | ------------------------------------------------ |
+| `npm run dev`      | App and relay for development                    |
+| `npm run build`    | Production build in `.output`, plus a type check |
+| `npm start`        | Runs the production build (`PORT`, default 3000) |
+| `npm run relay`    | Runs only the relay                              |
+| `npm test`         | Tests for encryption, relay and text handling    |
+| `npm run prettier` | Formats the code                                 |
+
+## Deployment
+
+Run the relay somewhere public, then build the app with its address:
+
+```sh
+RELAY_HOST=0.0.0.0 RELAY_ORIGIN=https://chat.example.com npm run relay
+VITE_RELAY=wss://relay.example.com npm run build
+npm start
+```
+
+Both need HTTPS (`wss://` for the relay), because browsers only allow encryption on secure pages. Put a reverse proxy such as Caddy or Traefik in front.
+
+| Variable       | Default        | Description                                     |
+| -------------- | -------------- | ----------------------------------------------- |
+| `VITE_RELAY`   | none           | Address of the relay, needed when building      |
+| `RELAY_HOST`   | `localhost`    | Address the relay listens on                    |
+| `RELAY_PORT`   | `8765`         | Port the relay listens on                       |
+| `RELAY_FILE`   | `relay.sqlite` | Database with the encrypted messages            |
+| `RELAY_MAX_MB` | `1024`         | The relay stops accepting messages at this size |
+| `RELAY_ORIGIN` | any            | The only website whose visitors may connect     |

@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { decryptMessage, encryptMessage, openIdentity, openRoom, type Room } from "./crypto.ts";
+import { MAX_PAYLOAD_LENGTH } from "./limits.ts";
+import { createSecret, fromBase64, toBase64 } from "./link.ts";
+
+const secret = createSecret();
+const room = await openRoom("team", secret);
+const ada = await openIdentity(createSecret());
+
+/** Decrypts, lets the callback change the plain bytes and encrypts again: what a room member could do. */
+async function tamperAsMember(payload: string, change: (plain: Uint8Array) => void, target: Room = room) {
+	const packed = fromBase64(payload);
+	const options = (id: string) => ({
+		name: "AES-GCM",
+		iv: packed.slice(0, 12),
+		additionalData: new TextEncoder().encode(`dchat v2 ${id}`)
+	});
+	const plain = new Uint8Array(await crypto.subtle.decrypt(options(room.id), room.key, packed.slice(12)));
+	change(plain);
+	const encrypted = new Uint8Array(await crypto.subtle.encrypt(options(target.id), target.key, plain));
+	return toBase64(new Uint8Array([...packed.slice(0, 12), ...encrypted]));
+}
+
+test("a message survives the round trip for everyone with the same link", async () => {
+	const sameRoom = await openRoom("team", secret);
+	const payload = await encryptMessage(room, ada, "Ada", "Grüße 👋");
+	const message = await decryptMessage(sameRoom, payload);
+
+	assert.equal(sameRoom.id, room.id);
+	assert.equal(message?.text, "Grüße 👋");
+	assert.equal(message.author, "Ada");
+	assert.equal(message.sender, ada.sender);
+	assert.ok(message.id.startsWith(`${ada.sender}:`));
+});
+
+test("another secret or room name gives another room and cannot read it", async () => {
+	const payload = await encryptMessage(room, ada, "Ada", "hi");
+	for (const other of [await openRoom("team", createSecret()), await openRoom("other", secret)]) {
+		assert.notEqual(other.id, room.id);
+		assert.equal(await decryptMessage(other, payload), null);
+	}
+});
+
+test("the relay cannot change a message", async () => {
+	const payload = await encryptMessage(room, ada, "Ada", "hi");
+	const packed = fromBase64(payload);
+	for (const position of [0, 12, packed.length - 1]) {
+		const changed = packed.slice();
+		changed[position]! ^= 1;
+		assert.equal(await decryptMessage(room, toBase64(changed)), null);
+	}
+	assert.equal(await decryptMessage(room, "not base64!"), null);
+	assert.equal(await decryptMessage(room, ""), null);
+});
+
+test("a room member cannot write as someone else", async () => {
+	const payload = await encryptMessage(room, ada, "Ada", "hi");
+	const bodyLength = new DataView((await decryptedBytes(payload)).buffer).getUint32(0);
+	const publicKeyAt = 4 + bodyLength;
+	const signatureAt = publicKeyAt + 32 + 1952;
+
+	assert.ok(await decryptMessage(room, await tamperAsMember(payload, () => {})), "unchanged stays valid");
+	const targets = {
+		text: 4 + 10,
+		"Ed25519 key": publicKeyAt,
+		"ML-DSA key": publicKeyAt + 32,
+		"Ed25519 signature": signatureAt,
+		"ML-DSA signature": signatureAt + 64
+	};
+	for (const [name, position] of Object.entries(targets)) {
+		const forged = await tamperAsMember(payload, plain => void (plain[position]! ^= 1));
+		assert.equal(await decryptMessage(room, forged), null, name);
+	}
+});
+
+test("a room member cannot get around the limits of the form", async () => {
+	assert.equal(await decryptMessage(room, await encryptMessage(room, ada, "A".repeat(41), "hi")), null);
+	assert.equal(await decryptMessage(room, await encryptMessage(room, ada, "Ada", "x".repeat(8001))), null);
+	const longest = await encryptMessage(room, ada, "Ada", "漢".repeat(8000));
+	assert.ok(longest.length <= MAX_PAYLOAD_LENGTH);
+	assert.ok(await decryptMessage(room, longest));
+
+	const payload = await encryptMessage(room, ada, "Ada", "hi");
+	const hidden = await tamperAsMember(payload, plain => void (plain[plain.length - 1] = 1));
+	assert.equal(await decryptMessage(room, hidden), null, "data hidden in the padding");
+});
+
+test("a signed message cannot be carried into another room", async () => {
+	const other = await openRoom("other", createSecret());
+	const payload = await encryptMessage(room, ada, "Ada", "yes, do it");
+	assert.equal(await decryptMessage(other, await tamperAsMember(payload, () => {}, other)), null);
+});
+
+test("messages of similar length have the same size", async () => {
+	const sizes = ["", "ok", "x".repeat(400)].map(async text => (await encryptMessage(room, ada, "Ada", text)).length);
+	assert.equal(new Set(await Promise.all(sizes)).size, 1);
+});
+
+async function decryptedBytes(payload: string) {
+	let copy = new Uint8Array();
+	await tamperAsMember(payload, plain => void (copy = plain.slice()));
+	return copy;
+}

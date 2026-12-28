@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Build output and relay data
+.output
+.nitro
+.tanstack
+relay.sqlite*

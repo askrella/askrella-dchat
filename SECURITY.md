@@ -1,0 +1,40 @@
+# How DChat protects messages
+
+This describes protocol version 2. The encryption is in [src/lib/crypto.ts](src/lib/crypto.ts), the relay in [relay.ts](relay.ts). Nobody outside the project has reviewed the protocol or the code yet.
+
+## What protects what
+
+| Goal                                   | How                                                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Only people with the link can read     | AES-256-GCM with a key derived from 32 random bytes in the link                                                  |
+| The relay does not learn the room name | It only sees a room ID derived from link and name with HKDF-SHA-512                                              |
+| Nobody can write as someone else       | Every message is signed with Ed25519 **and** ML-DSA-65 (FIPS 204). Both must be valid                            |
+| Messages cannot move between rooms     | Signature and encryption both include the room ID                                                                |
+| Little can be read from message size   | Everything is padded to a multiple of 1024 bytes before encryption                                               |
+| Strangers cannot reach a room          | The relay serves a room only to clients that know its ID, and never passes IDs on                                |
+| Nobody can overwrite the history       | The relay only appends. It has no command to change or delete a message, and every browser keeps its own copy    |
+| No foreign script can take the keys    | Strict Content Security Policy with nonces and Trusted Types, no third-party scripts, no requests to other hosts |
+
+Signing keys are created per browser and room and never leave the browser. The signature is inside the encrypted part, so the relay cannot see who wrote something.
+
+## Quantum computers
+
+Quantum computers break public-key methods such as RSA and elliptic curves. DChat does not use any for encryption: the key travels in the link. What remains is AES-256 and SHA-2, where the best known quantum attack still leaves about 128 bits of security. That is why there is no ML-KEM (Kyber) here. It replaces key exchange, and there is no key exchange to replace.
+
+Signatures are different, because Ed25519 can be forged with a large quantum computer. That is what ML-DSA-65 is for. Ed25519 stays next to it in case ML-DSA or its young implementation turns out to have a flaw.
+
+## Limits
+
+- **The link is the key.** Whoever gets it can read everything, including older messages, and can write under a new identity. There is no forward secrecy and a link cannot be revoked. Send it through a channel you trust.
+- **Names are not checked.** Two people can both call themselves Ada. The app tells them apart by their signing keys.
+- **People in the room can flood it.** They cannot change what others wrote, but they can write as much as they like.
+- **The relay sees** IP addresses, when something is sent and how much, and which room IDs the same browser uses. Whoever runs it can hold back or delete messages on the relay, but not read, change or invent them.
+- **Anyone can store data on a public relay**, because it cannot know which rooms are real. `RELAY_MAX_MB` limits the total, `RELAY_ORIGIN` keeps other websites out.
+- **Times come from the sender.** They can be too early. Times in the future are cut to the moment of arrival.
+- **You trust the server that delivers the app**, as with every web app. Changed code could read everything. Host it yourself if that matters.
+- **Keys are stored unencrypted in the browser.** Whoever can use your browser profile can open your rooms.
+- **ML-DSA runs in JavaScript** ([noble-post-quantum](https://github.com/paulmillr/noble-post-quantum)). The library has no independent audit yet and cannot promise constant running time.
+
+## Reporting a problem
+
+Please do not open a public issue. Write to kontakt@askrella.de.
