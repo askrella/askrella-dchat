@@ -14,16 +14,7 @@ concurrency:
 
 jobs:
   check:
-    # A runner of our own for pushes and trusted in-repo pull requests. Dependabot and fork pull requests run on
-    # GitHub-hosted runners instead so unreviewed dependency or external changes never execute on dchat-runner.
-    # Because a fork PR can edit this file, repository settings must still restrict fork PR runs on dchat-runner.
-    runs-on: >-
-      ${{
-        (github.event_name == 'push' ||
-          (github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login != 'dependabot[bot]'))
-        && 'dchat-runner' || 'ubuntu-latest'
-      }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
