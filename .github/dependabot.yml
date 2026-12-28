@@ -1,0 +1,38 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    # Hacked releases are usually found within days. Security updates do not wait.
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      # Everything not named here gets a pull request of its own: major versions, and the encryption.
+      minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns: ["@noble/*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # Has to match the version in .nvmrc.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

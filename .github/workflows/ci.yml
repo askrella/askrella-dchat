@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # A runner of our own, only for this repository. Code from forks must never run on it. This line alone does not ensure
+    # that, because a pull request can change it: the settings only let collaborators open pull requests, and runs from
+    # outside need an approval.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: dchat-runner
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          check-latest: true
+          cache: npm
+      # Nothing here needs install scripts, and they are the usual way in for hacked packages.
+      - run: npm ci --ignore-scripts
+      - run: npx prettier --check .
+      - run: npm test
+      # Also checks the types.
+      - run: npm run build
+        env:
+          VITE_RELAY: wss://relay.example.com

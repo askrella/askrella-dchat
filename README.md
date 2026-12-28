@@ -9,7 +9,7 @@
 [![Encryption: AES-256-GCM](docs/badges/encryption.svg)](SECURITY.md)
 [![Post-quantum signatures: ML-DSA-65](docs/badges/post-quantum.svg)](SECURITY.md#quantum-computers)
 [![TanStack Start with React 19](docs/badges/tanstack-start.svg)](https://tanstack.com/start)
-[![Node.js 22.18 or newer](docs/badges/node.svg)](https://nodejs.org)
+[![Node.js 26 or newer](docs/badges/node.svg)](https://nodejs.org)
 [![License: MIT](docs/badges/license.svg)](LICENSE)
 
 <p><picture>
@@ -71,7 +71,7 @@ flowchart LR
 
 ## Try it
 
-Needs [Node.js](https://nodejs.org) 22.18 or newer.
+Needs [Node.js](https://nodejs.org) 26 or newer.
 
 ```sh
 git clone https://github.com/askrella/askrella-dchat.git
