@@ -38,6 +38,7 @@ Signatures are different, because Ed25519 can be forged with a large quantum com
 - **Names are not checked.** Two people can both call themselves Ada. The app tells them apart by their signing keys.
 - **People in the room can flood it.** They cannot change what others wrote, but they can write as much as they like.
 - **The relay sees** IP addresses, when something is sent and how much, and which room IDs the same browser uses. Whoever runs it can hold back or delete messages on the relay, but not read, change or invent them.
+- **The web server sees the room name** when someone opens a link, because it is part of the address. It never gets the key.
 - **Anyone can store data on a public relay**, because it cannot know which rooms are real. `RELAY_MAX_MB` limits the total, `RELAY_ORIGIN` keeps other websites out.
 - **Times come from the sender.** They can be too early. Times in the future are cut to the moment of arrival.
 - **You trust the server that delivers the app**, as with every web app. Changed code could read everything. Host it yourself if that matters.

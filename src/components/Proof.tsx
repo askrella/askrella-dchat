@@ -198,8 +198,8 @@ export function Proof() {
 				</div>
 				<p className="max-w-xl text-soft">
 					It is signed and encrypted right here on this page, again with every letter you type. The server
-					can’t read names, texts or the room name. Every message is filled up to a full kilobyte, so even the
-					length gives little away. It does see your IP address and when something is sent.
+					can’t read names or texts. Every message is filled up to a full kilobyte, so even the length gives
+					little away. It does see your IP address and when something is sent.
 				</p>
 				<div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-plate bg-plate px-4.5 pt-3 pb-4 text-[0.9375rem] text-on-plum-soft on-plum lg:col-span-full [&_strong]:text-on-plum">
 					<div className="min-w-0">
