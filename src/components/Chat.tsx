@@ -4,8 +4,9 @@ import { NO_AUTOFILL, useAfter, useMedia, useNetwork, useNow, usePageVisible } f
 import { saveName, useOwnName } from "../lib/identity";
 import { saveLastRoom } from "../lib/lastRoom";
 import { MAX_NAME_LENGTH, MAX_TEXT_LENGTH } from "../lib/limits";
+import { cleanAuthorName } from "../lib/link";
 import { assignColors, findNamesakes, groupMessages } from "../lib/people";
-import { markRead, sendMessage, useRooms, type RoomState } from "../lib/rooms";
+import { getDraft, markRead, sendMessage, setDraft, useRooms, type RoomState } from "../lib/rooms";
 import { formatDay, formatRoomName, formatTime } from "../lib/text";
 import { InviteDialog, RemoveDialog } from "./Dialog";
 import { BackToRooms, useIsWaiting } from "./Frame";
@@ -13,9 +14,6 @@ import { Icon } from "./Icon";
 import { MessageGroup } from "./Messages";
 import { MenuItem, Popup } from "./Popup";
 import { ShareRoom } from "./ShareRoom";
-
-/** Unsent text per room, so that it is still there after a look into another room. */
-const drafts = new Map<string, string>();
 
 type ChatProps = { roomId: string; /** Created here a moment ago, so it is certainly empty. */ created: boolean };
 
@@ -194,13 +192,18 @@ function MessageList({ state: { messages, senderId }, openedAt }: { state: RoomS
 /** Speaks new messages. A live region around the list would read out the whole history when a room opens. */
 function Announcements({ state: { messages, senderId }, since }: { state: RoomState; since: number }) {
 	const arrived = messages.filter(({ sender, sentAt }) => sender !== senderId && sentAt >= since);
+	const namesake = findNamesakes(messages, senderId);
 	return (
 		<div aria-live="polite" className="sr-only">
-			{arrived.slice(-3).map(({ id, author, sentAt, text }) => (
-				<p key={id}>
-					{author}, {formatTime(sentAt)}: {text}
-				</p>
-			))}
+			{arrived.slice(-3).map(message => {
+				const match = namesake(message);
+				return (
+					<p key={message.id}>
+						{message.author}
+						{match && ` (Code ${match.code})`}, {formatTime(message.sentAt)}: {message.text}
+					</p>
+				);
+			})}
 		</div>
 	);
 }
@@ -257,11 +260,12 @@ function NameForm({ name, onDone }: { name: string; onDone: () => void }) {
 	function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const input = event.currentTarget.elements.namedItem("name") as HTMLInputElement;
-		if (!input.value.trim()) {
+		const cleaned = cleanAuthorName(input.value);
+		if (!cleaned) {
 			setMissing(true);
 			return input.focus();
 		}
-		saveName(input.value.trim());
+		saveName(cleaned);
 		onDone();
 	}
 
@@ -313,7 +317,7 @@ function NameForm({ name, onDone }: { name: string; onDone: () => void }) {
 type ComposerProps = { roomId: string; name: string; empty: boolean; focused: boolean; onSent: () => void };
 
 function Composer({ roomId, name, empty, focused, onSent }: ComposerProps) {
-	const [text, setText] = useState(() => drafts.get(roomId) ?? "");
+	const [text, setText] = useState(() => getDraft(roomId));
 	const [failed, setFailed] = useState(false);
 	const onScreenKeyboard = useMedia("(hover: none) and (pointer: coarse)");
 	const message = text.trim();
@@ -321,7 +325,7 @@ function Composer({ roomId, name, empty, focused, onSent }: ComposerProps) {
 	const canSend = message !== "" && excess <= 0;
 
 	function change(newText: string) {
-		drafts.set(roomId, newText);
+		setDraft(roomId, newText);
 		setText(newText);
 	}
 
@@ -333,7 +337,7 @@ function Composer({ roomId, name, empty, focused, onSent }: ComposerProps) {
 			await sendMessage(roomId, name, message);
 			onSent();
 		} catch {
-			change([message, drafts.get(roomId)].filter(Boolean).join("\n"));
+			change([message, getDraft(roomId)].filter(Boolean).join("\n"));
 			setFailed(true);
 		}
 	}

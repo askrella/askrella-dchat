@@ -126,6 +126,30 @@ test("messages of similar length have the same size", async () => {
 	assert.equal(new Set(await Promise.all(sizes)).size, 1);
 });
 
+test("room names with NUL or control characters are rejected", async () => {
+	await assert.rejects(() => openRoom("Friday-dinner\0", secret));
+	await assert.rejects(() => openRoom("team\nname", secret));
+	await assert.rejects(() => openRoom("", secret));
+});
+
+test("author names strip directional overrides and invisible blanks and cannot be empty", async () => {
+	const reversed = await decryptMessage(room, await encryptMessage(room, ada, "\u202eaniM", "hi"));
+	assert.equal(reversed?.author, "aniM");
+
+	const blankSuffixed = await decryptMessage(room, await encryptMessage(room, ada, "Mina\u2800\u200b", "hi"));
+	assert.equal(blankSuffixed?.author, "Mina");
+
+	// Persian ZWNJ stays visible in real names, while standalone ZWNJ/ZWJ/fillers are rejected.
+	const persian = await decryptMessage(room, await encryptMessage(room, ada, "علی\u200cرضا", "hi"));
+	assert.equal(persian?.author, "علی\u200cرضا");
+
+	const onlyInvisible = await decryptMessage(room, await encryptMessage(room, ada, " \u2800\u202e\u200b ", "hi"));
+	assert.equal(onlyInvisible, null);
+	for (const blank of ["\u00ad", "\u034f", "\u200c", "\u200d", "\u3164", "\ufe0f"]) {
+		assert.equal(await decryptMessage(room, await encryptMessage(room, ada, blank, "hi")), null);
+	}
+});
+
 async function decryptedBytes(payload: string) {
 	let copy = new Uint8Array();
 	await tamperAsMember(payload, plain => void (copy = plain.slice()));

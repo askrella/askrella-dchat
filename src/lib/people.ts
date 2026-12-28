@@ -31,14 +31,159 @@ export function groupMessages(messages: Message[]): Group[] {
 	return groups;
 }
 
+// Cross-script lookalikes folded before lowercasing so uppercase Greek/Cyrillic letters (e.g. Μ, Н, Υ, В) map properly.
+const UPPER_CONFUSABLES: Record<string, string> = {
+	// Greek
+	"\u0391": "A",
+	"\u0392": "B",
+	"\u0395": "E",
+	"\u0396": "Z",
+	"\u0397": "H",
+	"\u0399": "I",
+	"\u039a": "K",
+	"\u039c": "M",
+	"\u039d": "N",
+	"\u039f": "O",
+	"\u03a1": "P",
+	"\u03a4": "T",
+	"\u03a5": "Y",
+	"\u03a7": "X",
+	// Cyrillic
+	"\u0410": "A",
+	"\u0412": "B",
+	"\u0421": "C",
+	"\u0415": "E",
+	"\u041d": "H",
+	"\u0406": "I",
+	"\u0407": "I",
+	"\u0408": "J",
+	"\u041a": "K",
+	"\u041c": "M",
+	"\u041e": "O",
+	"\u0420": "P",
+	"\u0405": "S",
+	"\u0422": "T",
+	"\u0425": "X",
+	"\u04ae": "Y",
+	"\u0423": "Y",
+	"\u0474": "V",
+	"\u04c0": "I",
+	"\u050c": "G",
+	"\u051a": "Q",
+	"\u051c": "W",
+	// Armenian & Cherokee
+	"\u0555": "O",
+	"\u054d": "U",
+	"\u0540": "H",
+	"\u054f": "S",
+	"\u13aa": "A",
+	"\u13f4": "B",
+	"\u13df": "C",
+	"\u13a0": "D",
+	"\u13ac": "E",
+	"\u13c0": "G",
+	"\u13bb": "H",
+	"\u13e6": "K",
+	"\u13de": "L",
+	"\u13b7": "M",
+	"\u13e2": "P",
+	"\u13a1": "R",
+	"\u13da": "S",
+	"\u13a2": "T",
+	"\u13d9": "V",
+	"\u13b3": "W",
+	"\u13c3": "Z"
+};
+
+const LOWER_CONFUSABLES: Record<string, string> = {
+	// Cyrillic
+	"\u0430": "a",
+	"\u0432": "b",
+	"\u0441": "c",
+	"\u0435": "e",
+	"\u043d": "h",
+	"\u0456": "i",
+	"\u0457": "i",
+	"\u0458": "j",
+	"\u043a": "k",
+	"\u043c": "m",
+	"\u043e": "o",
+	"\u0440": "p",
+	"\u0455": "s",
+	"\u0442": "t",
+	"\u0445": "x",
+	"\u0443": "y",
+	"\u04af": "y",
+	"\u0475": "v",
+	"\u0501": "d",
+	"\u0261": "g",
+	"\u04bb": "h",
+	"\u04cf": "l",
+	"\u051b": "q",
+	"\u051d": "w",
+	// Greek
+	"\u03b1": "a",
+	"\u03b2": "b",
+	"\u03f2": "c",
+	"\u03b5": "e",
+	"\u03b9": "i",
+	"\u03ba": "k",
+	"\u03bd": "v",
+	"\u03bf": "o",
+	"\u03c1": "p",
+	"\u03c4": "t",
+	"\u03c5": "u",
+	"\u03c7": "x",
+	"\u03b3": "y",
+	// Armenian, Latin small-caps & IPA lookalikes
+	"\u0570": "h",
+	"\u0578": "n",
+	"\u057d": "u",
+	"\u0585": "o",
+	"\u0131": "i",
+	"\u0237": "j",
+	"\u017f": "s",
+	"\u0251": "a",
+	"\u026a": "i",
+	"\u0274": "n",
+	"\u0280": "r",
+	"\u028b": "v",
+	"\u028f": "y",
+	"\u0299": "b",
+	"\u029c": "h",
+	"\u029f": "l",
+	"\u1d00": "a",
+	"\u1d04": "c",
+	"\u1d05": "d",
+	"\u1d07": "e",
+	"\u1d0a": "j",
+	"\u1d0b": "k",
+	"\u1d0d": "m",
+	"\u1d0f": "o",
+	"\u1d18": "p",
+	"\u1d1b": "t",
+	"\u1d1c": "u",
+	"\u1d20": "v",
+	"\u1d21": "w",
+	"\u1d22": "z",
+	"\ua730": "f",
+	"\ua731": "s",
+	"\u2113": "l"
+};
+
+const fold = (text: string, table: Record<string, string>) => Array.from(text, char => table[char] ?? char).join("");
+
 /** Two names count as equal when people could not see a difference. */
 const comparable = (name: string) =>
-	name
-		.normalize("NFKC")
-		.replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, "")
+	fold(
+		fold(
+			name.normalize("NFKC").replace(/[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Cc}\u2800]/gu, ""),
+			UPPER_CONFUSABLES
+		).toLowerCase(),
+		LOWER_CONFUSABLES
+	)
 		.replace(/\s+/gu, " ")
-		.trim()
-		.toLowerCase();
+		.trim();
 
 export type Namesake = { code: string; people: number };
 

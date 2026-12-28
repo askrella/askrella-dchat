@@ -4,6 +4,8 @@ import { NO_AUTOFILL, useNow } from "../lib/browser";
 import type { Message, Room } from "../lib/crypto";
 import { saveName, useOwnName } from "../lib/identity";
 import { MAX_NAME_LENGTH } from "../lib/limits";
+import { cleanAuthorName } from "../lib/link";
+import { findNamesakes } from "../lib/people";
 import { useRooms, type RoomState } from "../lib/rooms";
 import { formatRoomName, formatWhen } from "../lib/text";
 import { RemoveDialog } from "./Dialog";
@@ -111,6 +113,7 @@ function RoomRow({ state, waiting, onRemove }: RoomRowProps) {
 	const { room, senderId, messages, unread, activeAt } = state;
 	const now = useNow(60_000);
 	const last = messages.at(-1);
+	const lastNamesake = last ? findNamesakes(messages, senderId)(last) : undefined;
 	const name = formatRoomName(room.name);
 
 	return (
@@ -137,8 +140,17 @@ function RoomRow({ state, waiting, onRemove }: RoomRowProps) {
 						</span>
 					) : last ? (
 						<span className="truncate">
-							<bdi>{last.sender === senderId ? "You" : last.author}</bdi>:{" "}
-							<bdi>{last.text.slice(0, 200)}</bdi>
+							<bdi>{last.sender === senderId ? "You" : last.author}</bdi>
+							{lastNamesake && (
+								<>
+									{" "}
+									<span className="font-mono text-xs">
+										<span className="sr-only">Code </span>
+										{lastNamesake.code}
+									</span>
+								</>
+							)}
+							: <bdi>{last.text.slice(0, 200)}</bdi>
 						</span>
 					) : (
 						<span>No messages yet</span>
@@ -192,7 +204,7 @@ function OwnName() {
 				className="flex flex-wrap items-center gap-2"
 				onSubmit={event => {
 					event.preventDefault();
-					const newName = String(new FormData(event.currentTarget).get("name")).trim();
+					const newName = cleanAuthorName(String(new FormData(event.currentTarget).get("name")));
 					if (newName) saveName(newName);
 					setEditing(false);
 				}}

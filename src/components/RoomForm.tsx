@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { NO_AUTOFILL, useHost } from "../lib/browser";
 import { saveName, useOwnName } from "../lib/identity";
 import { MAX_NAME_LENGTH, MAX_PASSPHRASE_LENGTH, MIN_PASSPHRASE_LENGTH } from "../lib/limits";
-import { createSecret, tidyPassphrase, toRoomName } from "../lib/link";
+import { cleanAuthorName, createSecret, tidyPassphrase, toRoomName } from "../lib/link";
 import { KeyStrip, RoomLink } from "./Key";
 
 const MAX_ROOM_NAME_LENGTH = 60;
@@ -44,7 +44,7 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 		event.preventDefault();
 		if (creating) return;
 		const slug = toRoomName(room);
-		const name = nameInput.current!.value.trim();
+		const name = cleanAuthorName(nameInput.current!.value);
 		const passphrase = tidyPassphrase(passphraseInput.current?.value ?? "");
 		if (!slug) {
 			setProblem("room");
@@ -59,16 +59,15 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 			return passphraseInput.current!.focus();
 		}
 		let hash = secret;
-		if (passphrase) {
-			setCreating(true);
-			try {
-				// Loaded here so that the start page does not carry the crypto code.
-				const { createLockedRoom } = await import("../lib/rooms");
-				hash = await createLockedRoom(slug, secret, passphrase);
-			} catch {
-				setCreating(false);
-				return setProblem("saving");
-			}
+		setCreating(true);
+		try {
+			// Loaded here so that the start page does not carry the crypto code.
+			const { createLockedRoom, createRoom } = await import("../lib/rooms");
+			if (passphrase) hash = await createLockedRoom(slug, secret, passphrase);
+			else createRoom(slug, secret);
+		} catch {
+			setCreating(false);
+			return setProblem("saving");
 		}
 		try {
 			saveName(name);

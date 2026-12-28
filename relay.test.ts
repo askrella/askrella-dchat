@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { createConnection, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
+import { WebSocket as WsClient } from "ws";
 import { startRelay } from "./relay.ts";
 import { MAX_PAYLOAD_LENGTH } from "./src/lib/limits.ts";
 
@@ -105,6 +107,7 @@ test("hostile frames close only the connection they came from", async () => {
 		'{"dam":"call"}',
 		'{"#":"\\q"}',
 		'["send"',
+		"€".repeat(100),
 		"null",
 		["send", ROOM, null],
 		["send", ROOM, "<script>"],
@@ -112,6 +115,8 @@ test("hostile frames close only the connection they came from", async () => {
 		["send", "__proto__", "aGk="],
 		["join", { "*": "" }, 0],
 		["join", ROOM, "0 OR 1=1"],
+		["join", ROOM, -1],
+		["join", ROOM, 1.5],
 		["delete", ROOM, "aGk="]
 	];
 	for (const frame of hostile) {
@@ -141,5 +146,262 @@ test("a full relay confirms nothing and stays reachable", async t => {
 	} finally {
 		port = usual;
 		small.close();
+	}
+});
+
+test("positions are numbered per room and do not leak other rooms' activity", async () => {
+	const roomA = "1".repeat(64);
+	const roomB = "2".repeat(64);
+	const [alice, bob] = [await client(), await client()];
+	alice.send(["join", roomA, 0]);
+	bob.send(["join", roomB, 0]);
+	await Promise.all([alice.settled(), bob.settled()]);
+
+	alice.send(["send", roomA, btoa("a1")]);
+	alice.send(["send", roomA, btoa("a2")]);
+	alice.send(["send", roomA, btoa("a3")]);
+	await alice.until(() => alice.payloads().length === 3);
+
+	bob.send(["send", roomB, btoa("b1")]);
+	await bob.until(() => bob.payloads().length === 1);
+
+	const lastA = alice.frames.filter(([type]) => type === "messages").at(-1)![2];
+	const lastB = bob.frames.filter(([type]) => type === "messages").at(-1)![2];
+	assert.equal(lastA, 3);
+	assert.equal(lastB, 1);
+});
+
+test("legacy global-position databases migrate to per-room positions and rotate storeId", async () => {
+	const dbFile = join(folder, "legacy.sqlite");
+	const legacy = new DatabaseSync(dbFile);
+	legacy.exec(`
+		CREATE TABLE store (id TEXT NOT NULL);
+		INSERT INTO store VALUES ('legacy-store-id');
+		CREATE TABLE messages (
+			position INTEGER PRIMARY KEY AUTOINCREMENT,
+			room TEXT NOT NULL,
+			hash BLOB NOT NULL,
+			payload TEXT NOT NULL,
+			UNIQUE (room, hash)
+		);
+	`);
+	const insert = legacy.prepare("INSERT INTO messages (room, hash, payload) VALUES (?, ?, ?)");
+	const roomA = "3".repeat(64);
+	const roomB = "4".repeat(64);
+	insert.run(roomA, Buffer.from("h1"), btoa("first"));
+	insert.run(roomB, Buffer.from("h2"), btoa("other"));
+	insert.run(roomA, Buffer.from("h3"), btoa("second"));
+	legacy.close();
+
+	const migrated = startRelay({ port: 0, host: "localhost", file: dbFile, maxMegabytes: 64 });
+	await new Promise(resolve => migrated.web.once("listening", resolve));
+	const usual = port;
+	port = (migrated.web.address() as AddressInfo).port;
+	try {
+		const reader = await client();
+		assert.notEqual(reader.frames[0]![1], "legacy-store-id");
+		reader.send(["join", roomA, 0]);
+		reader.send(["join", roomB, 0]);
+		await reader.settled();
+
+		const roomAFrames = reader.frames.filter(([type, room]) => type === "messages" && room === roomA);
+		const roomBFrames = reader.frames.filter(([type, room]) => type === "messages" && room === roomB);
+		assert.deepEqual(roomAFrames.at(-1)![3], [btoa("first"), btoa("second")]);
+		assert.equal(roomAFrames.at(-1)![2], 2);
+		assert.deepEqual(roomBFrames.at(-1)![3], [btoa("other")]);
+		assert.equal(roomBFrames.at(-1)![2], 1);
+	} finally {
+		port = usual;
+		migrated.close();
+	}
+});
+
+test("connection limits reject excess sockets and free slots on close", async () => {
+	const limited = startRelay({
+		port: 0,
+		host: "localhost",
+		file: join(folder, "limited.sqlite"),
+		maxMegabytes: 64,
+		maxConnections: 4,
+		maxConnectionsPerIp: 2
+	});
+	await new Promise(resolve => limited.web.once("listening", resolve));
+	const limitedPort = (limited.web.address() as AddressInfo).port;
+	const openRaw = () =>
+		new Promise<WsClient>((resolve, reject) => {
+			const ws = new WsClient(`ws://localhost:${limitedPort}`);
+			ws.once("open", () => resolve(ws));
+			ws.once("error", reject);
+		});
+	try {
+		const first = await openRaw();
+		const second = await openRaw();
+		await assert.rejects(openRaw);
+
+		const closed = new Promise<void>(resolve => first.once("close", () => resolve()));
+		first.close();
+		await closed;
+
+		const third = await openRaw();
+		second.close();
+		third.close();
+	} finally {
+		limited.close();
+	}
+});
+
+test("join and leave cycling cancels superseded catch-up without duplicates", async () => {
+	const room = "5".repeat(64);
+	const [seeder, reader] = [await client(), await client()];
+	const all = Array.from({ length: 120 }, (_, i) => btoa(`item ${i}`));
+	all.forEach(payload => seeder.send(["send", room, payload]));
+	await seeder.settled();
+
+	reader.send(["join", room, 0]);
+	reader.send(["leave", room]);
+	reader.send(["join", room, 0]);
+	await reader.until(() => reader.payloads().filter(payload => payload === all.at(-1)).length === 1);
+	await reader.settled();
+	// The first join's initial batch may already be in flight before leave arrives, but its later batches are cancelled.
+	const received = reader.payloads();
+	assert.equal(received.filter(payload => payload === all[50]).length, 1);
+	assert.equal(received.filter(payload => payload === all.at(-1)).length, 1);
+	assert.deepEqual(received.slice(-all.length), all);
+});
+
+test("control pings are answered with matching payload", async () => {
+	const ws = new WsClient(`ws://localhost:${port}`);
+	await new Promise<void>(resolve => ws.once("open", () => resolve()));
+	try {
+		const pong = new Promise<Buffer>(resolve => ws.once("pong", data => resolve(data)));
+		ws.ping(Buffer.from("check"));
+		assert.deepEqual(await pong, Buffer.from("check"));
+	} finally {
+		ws.close();
+	}
+});
+
+test("slow readers are terminated on backpressure during catch-up", async () => {
+	const bounded = startRelay({
+		port: 0,
+		host: "localhost",
+		file: join(folder, "bounded.sqlite"),
+		maxMegabytes: 64,
+		maxBufferedBytes: 16_000
+	});
+	await new Promise(resolve => bounded.web.once("listening", resolve));
+	const boundedPort = (bounded.web.address() as AddressInfo).port;
+	const room = "6".repeat(64);
+	const usual = port;
+	port = boundedPort;
+	try {
+		const seeder = await client();
+		const big = btoa("z".repeat(45_000));
+		for (let i = 0; i < 45; i++) {
+			seeder.send(["send", room, btoa(`${i}:`.padEnd(45_000, "z"))]);
+		}
+		await seeder.settled();
+
+		const slow = new WsClient(`ws://localhost:${boundedPort}`);
+		await new Promise<void>(resolve => slow.once("open", () => resolve()));
+		const closed = new Promise<void>(resolve => slow.once("close", () => resolve()));
+		// Stop reading TCP and send repeated live broadcasts so kernel buffers fill and backpressure triggers.
+		(slow as unknown as { _socket: { pause(): void } })._socket.pause();
+		slow.send(JSON.stringify(["join", room, 0]));
+		await new Promise(resolve => setTimeout(resolve, 100));
+		for (let i = 0; i < 60; i++) {
+			seeder.send(["send", room, btoa(`live-${i}:`.padEnd(45_000, "y"))]);
+		}
+		// Also flood duplicate send confirmations on the slow socket itself (tests send() backpressure path directly).
+		slow.send(JSON.stringify(["send", room, big]));
+		for (let i = 0; i < 80; i++) slow.send(JSON.stringify(["send", room, big]));
+		await Promise.race([
+			closed,
+			new Promise((_, reject) => setTimeout(() => reject(new Error("slow reader was not terminated")), 5000))
+		]);
+	} finally {
+		port = usual;
+		bounded.close();
+	}
+});
+
+test("default per-IP limit is off behind a reverse proxy and idle TCP sockets do not block WebSockets", async () => {
+	const proxied = startRelay({
+		port: 0,
+		host: "localhost",
+		file: join(folder, "proxied.sqlite"),
+		maxMegabytes: 64,
+		maxConnections: 6
+	});
+	await new Promise(resolve => proxied.web.once("listening", resolve));
+	const proxiedPort = (proxied.web.address() as AddressInfo).port;
+	const tcpSockets: ReturnType<typeof createConnection>[] = [];
+	const wsClients: WsClient[] = [];
+	try {
+		// Open 8 raw idle TCP connections (more than maxConnections=6); WebSockets must still be accepted.
+		for (let i = 0; i < 8; i++) {
+			const s = createConnection(proxiedPort, "localhost");
+			await new Promise<void>(resolve => s.once("connect", resolve));
+			tcpSockets.push(s);
+		}
+		// Open 6 WebSockets from the same proxy IP (default maxConnectionsPerIp=0 allows up to maxConnections).
+		for (let i = 0; i < 6; i++) {
+			const ws = new WsClient(`ws://localhost:${proxiedPort}`);
+			await new Promise<void>(resolve => ws.once("open", resolve));
+			wsClients.push(ws);
+		}
+		// 7th WebSocket is rejected by maxConnections.
+		await assert.rejects(
+			() =>
+				new Promise<void>((resolve, reject) => {
+					const extra = new WsClient(`ws://localhost:${proxiedPort}`);
+					extra.once("open", () => {
+						extra.close();
+						resolve();
+					});
+					extra.once("error", reject);
+				})
+		);
+	} finally {
+		wsClients.forEach(ws => ws.close());
+		tcpSockets.forEach(s => s.destroy());
+		proxied.close();
+	}
+});
+
+test("catch-up across many rooms drains cleanly without disconnecting slower readers", async () => {
+	const multi = startRelay({
+		port: 0,
+		host: "localhost",
+		file: join(folder, "multi.sqlite"),
+		maxMegabytes: 64,
+		maxBufferedBytes: 512_000
+	});
+	await new Promise(resolve => multi.web.once("listening", resolve));
+	const multiPort = (multi.web.address() as AddressInfo).port;
+	const usual = port;
+	port = multiPort;
+	try {
+		const seeder = await client();
+		const roomIds = Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(64, "7"));
+		const payload = btoa("m".repeat(30_000));
+		for (const r of roomIds) {
+			for (let j = 0; j < 4; j++) seeder.send(["send", r, btoa(`${r.slice(-2)}-${j}:`.padEnd(30_000, "m"))]);
+		}
+		await seeder.settled();
+
+		const reader = await client();
+		let closedEarly = false;
+		void reader.closed.then(() => {
+			closedEarly = true;
+		});
+		for (const r of roomIds) reader.send(["join", r, 0]);
+		await reader.until(() => reader.payloads().length >= roomIds.length * 4);
+		assert.equal(closedEarly, false);
+		assert.equal(reader.payloads().length, roomIds.length * 4);
+		void payload;
+	} finally {
+		port = usual;
+		multi.close();
 	}
 });

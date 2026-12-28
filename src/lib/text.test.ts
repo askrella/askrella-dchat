@@ -26,6 +26,30 @@ test("only web links become links, and no text gets lost", () => {
 
 test("a link cannot hide its address behind a change of direction", () => {
 	assert.deepEqual(links("https://bad.example/\u202emoc.doog"), ["https://bad.example/"]);
+	assert.deepEqual(links("https://\u061c192.0.2.1@198.51.100.2/login"), []);
+	assert.deepEqual(links("https://trusted.example\u2800@evil.example"), ["https://trusted.example/"]);
+});
+
+test("links with userinfo are not linked and IDN hosts show punycode", () => {
+	assert.deepEqual(links("https://trusted.example@evil.example/login"), []);
+	assert.deepEqual(links("https://trusted.example\u2215invite@evil.example"), []);
+	assert.deepEqual(links("https://@evil.example"), []);
+	assert.deepEqual(links("https:///@evil.example"), []);
+	assert.deepEqual(links("https://evil.example\\@trusted.example"), []);
+	assert.deepEqual(links("https://mastodon.social/@ada"), ["https://mastodon.social/@ada"]);
+
+	const idn = splitLinks("Visit https://\u0430skrella.de/login now");
+	assert.deepEqual(idn, [
+		{ text: "Visit " },
+		{ text: "https://xn--skrella-1fg.de/login", href: "https://xn--skrella-1fg.de/login" },
+		{ text: " now" }
+	]);
+
+	const backslashIdn = splitLinks("https://\u0430skrella.de\\login");
+	assert.deepEqual(backslashIdn, [
+		{ text: "https://xn--skrella-1fg.de\\login", href: "https://xn--skrella-1fg.de/login" }
+	]);
+	assert.deepEqual(links("https:///\u0430skrella.de/login"), []);
 });
 
 test("days are calendar days, also across a clock change", () => {

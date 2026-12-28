@@ -6,7 +6,7 @@ import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { combineSigners, ecSigner, expandSeedXof } from "@noble/post-quantum/hybrid.js";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { MAX_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_TEXT_LENGTH } from "./limits.ts";
-import { fromBase64, tidyPassphrase, toBase64, toBase64Url, toHash } from "./link.ts";
+import { cleanAuthorName, fromBase64, isValidRoomName, tidyPassphrase, toBase64, toBase64Url, toHash } from "./link.ts";
 
 // By default noble also accepts special public keys for which one signature fits several messages.
 const strictEd25519: typeof ed25519 = {
@@ -60,6 +60,7 @@ export async function stretchPassphrase(name: string, secret: string, passphrase
 
 /** The passphrase key comes from stretchPassphrase(). It adds to the secret and never replaces it. */
 export async function openRoom(name: string, secret: string, passphraseKey = ""): Promise<Room> {
+	if (!isValidRoomName(name)) throw new Error("invalid room name");
 	const base = await crypto.subtle.importKey("raw", encoder.encode(secret + passphraseKey), "HKDF", false, [
 		"deriveKey",
 		"deriveBits"
@@ -144,12 +145,14 @@ export async function decryptMessage(room: Room, payload: string): Promise<Messa
 		const { id, author, text, sentAt } = JSON.parse(decoder.decode(body)) as Record<string, unknown>;
 		if (typeof id !== "string" || id.length > 36) return null;
 		if (typeof author !== "string" || author.length > MAX_NAME_LENGTH) return null;
+		const cleanAuthor = cleanAuthorName(author);
+		if (!cleanAuthor) return null;
 		if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return null;
 		// Date ends at 8.64e15 ms; anything beyond makes Intl throw while rendering.
 		if (typeof sentAt !== "number" || !(sentAt > 0 && sentAt <= 8.64e15)) return null;
 
 		const sender = bytesToHex(await sha256(publicKey));
-		return { id: `${sender}:${id}`, sender, author, text, sentAt };
+		return { id: `${sender}:${id}`, sender, author: cleanAuthor, text, sentAt };
 	} catch {
 		return null;
 	}
