@@ -4,18 +4,23 @@ import {
 	encryptMessage,
 	openIdentity,
 	openRoom,
+	stretchPassphrase,
 	type Identity,
 	type Message,
 	type Room
 } from "./crypto";
 import type { StoredMessage } from "./history";
-import { createSecret, isSecret } from "./link";
+import { createSecret, isSecret, parseHash } from "./link";
 
 const ROOMS_KEY = "dchat:rooms";
+
+type RoomKeys = Pick<SavedRoom, "name" | "secret" | "passphraseKey">;
 
 type SavedRoom = {
 	name: string;
 	secret: string;
+	/** Made from the passphrase, if the room has one. The passphrase itself is not stored. */
+	passphraseKey?: string;
 	/** Seed of the keys that sign what this browser writes in this room. */
 	seed: string;
 	openedAt: number;
@@ -71,7 +76,12 @@ function readRooms(): SavedRoom[] {
 		const value: unknown = JSON.parse(localStorage.getItem(ROOMS_KEY) ?? "[]");
 		if (!Array.isArray(value)) return [];
 		return value.filter(
-			room => typeof room?.name === "string" && isSecret(room.secret) && isSecret(room.seed) && room.seen >= 0
+			room =>
+				typeof room?.name === "string" &&
+				isSecret(room.secret) &&
+				(room.passphraseKey === undefined || isSecret(room.passphraseKey)) &&
+				isSecret(room.seed) &&
+				room.seen >= 0
 		);
 	} catch {
 		return [];
@@ -82,8 +92,8 @@ function readRooms(): SavedRoom[] {
 const updateRooms = (change: (rooms: SavedRoom[]) => SavedRoom[]) =>
 	localStorage.setItem(ROOMS_KEY, JSON.stringify(change(readRooms())));
 
-const isSameRoom = (a: { name: string; secret: string }, b: { name: string; secret: string }) =>
-	a.name === b.name && a.secret === b.secret;
+const isSameRoom = (a: RoomKeys, b: RoomKeys) =>
+	a.name === b.name && a.secret === b.secret && a.passphraseKey === b.passphraseKey;
 
 /** Collects changes for one frame: opening a long room delivers every message on its own. */
 function refresh() {
@@ -129,7 +139,10 @@ async function check(entry: Entry, { hash, payload, receivedAt, waiting }: Store
 }
 
 async function attach(saved: SavedRoom, relay: Relay) {
-	const [room, identity] = await Promise.all([openRoom(saved.name, saved.secret), openIdentity(saved.seed)]);
+	const [room, identity] = await Promise.all([
+		openRoom(saved.name, saved.secret, saved.passphraseKey),
+		openIdentity(saved.seed)
+	]);
 	const known = entries.get(room.id);
 	if (known) {
 		known.saved = saved;
@@ -176,15 +189,41 @@ function start() {
 	return started;
 }
 
-export async function enterRoom(name: string, secret: string) {
+function saveRoom(keys: RoomKeys) {
+	if (readRooms().some(room => isSameRoom(room, keys))) return;
+	updateRooms(rooms => [...rooms, { ...keys, seed: createSecret(), openedAt: Date.now(), seen: 0 }]);
+}
+
+/** Returns the id of the room, or undefined while its passphrase is not known in this browser. */
+export async function enterRoom(name: string, hash: string) {
 	const relay = await start();
-	const isThis = (room: SavedRoom) => isSameRoom(room, { name, secret });
-	if (!readRooms().some(isThis)) {
-		updateRooms(rooms => [...rooms, { name, secret, seed: createSecret(), openedAt: Date.now(), seen: 0 }]);
-	}
-	const id = await attach(readRooms().find(isThis)!, relay);
+	const { secret, check } = parseHash(hash);
+	if (check === undefined) saveRoom({ name, secret });
+	const saved = readRooms().find(
+		room => room.name === name && room.secret === secret && !room.passphraseKey === (check === undefined)
+	);
+	if (!saved) return undefined;
+	const id = await attach(saved, relay);
 	refresh();
 	return id;
+}
+
+/** Saves the room, so that enterRoom() opens it. Returns what follows the # in its link. */
+export async function createLockedRoom(name: string, secret: string, passphrase: string) {
+	const passphraseKey = await stretchPassphrase(name, secret, passphrase);
+	const { hash } = await openRoom(name, secret, passphraseKey);
+	saveRoom({ name, secret, passphraseKey });
+	return hash;
+}
+
+/** Saves the room as well, but only if the passphrase fits the link. Returns whether it does. */
+export async function unlockRoom(name: string, hash: string, passphrase: string) {
+	const { secret } = parseHash(hash);
+	const passphraseKey = await stretchPassphrase(name, secret, passphrase);
+	// The link tells typos apart. Without that, a wrong passphrase would open another, empty room.
+	if ((await openRoom(name, secret, passphraseKey)).hash !== hash) return false;
+	saveRoom({ name, secret, passphraseKey });
+	return true;
 }
 
 /** Deletes key and messages from this browser. Without the link nobody here can open the room again. */

@@ -1,18 +1,12 @@
 import { createRouter, lazyRouteComponent } from "@tanstack/react-router";
 import { createIsomorphicFn, getGlobalStartContext } from "@tanstack/react-start";
 import { ErrorPage } from "./components/ErrorPage";
+import { focusHeading } from "./lib/browser";
 import { routeTree } from "./routeTree.gen";
 
 const getNonce = createIsomorphicFn()
 	.server(() => getGlobalStartContext()?.nonce)
 	.client(() => document.querySelector<HTMLMetaElement>("meta[property=csp-nonce]")?.content);
-
-function focusHeading() {
-	// The rooms list has a heading of its own, which only phones show.
-	const heading = [...document.querySelectorAll("h1")].find(element => element.offsetParent);
-	heading?.focus({ preventScroll: true });
-	return heading !== undefined;
-}
 
 export function getRouter() {
 	const router = createRouter({

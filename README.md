@@ -7,6 +7,7 @@ Private chat rooms that open with a link. No account, encrypted end to end, buil
 A room link looks like `/r/<room name>#<key>`. The key is created in the browser, and browsers never send the part after `#` to a server.
 
 - Every message is signed in the sender's browser (Ed25519 and ML-DSA-65) and encrypted with AES-256-GCM.
+- A room can have a passphrase. Then the link alone does not open it.
 - A small relay stores the encrypted messages and passes them on. It can read neither messages nor names.
 - Every browser keeps an encrypted copy. Rooms can be read offline, and messages written offline are sent later. If a relay loses its data, the browsers bring the history back.
 

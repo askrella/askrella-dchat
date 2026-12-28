@@ -1,13 +1,13 @@
 import { useHydrated } from "@tanstack/react-router";
 import type { CSSProperties, Ref } from "react";
 import { useHost } from "../lib/browser";
+import { parseHash, SECRET_LENGTH } from "../lib/link";
 import { formatRoomName } from "../lib/text";
 
-const SECRET_LENGTH = 43;
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 type KeyStripProps = {
-	/** Without one, an uncut key is shown: the server renders pages before the browser has made a key. */
+	/** What follows the # in the link. Without it, an uncut key is shown: the server renders pages before the browser has made a key. */
 	secret?: string;
 	/** Position of a character that does not belong there. */
 	wrongAt?: number;
@@ -35,7 +35,7 @@ export function KeyStrip({ secret, wrongAt, cutting, className = "" }: KeyStripP
 					{char}
 				</b>
 			))}
-			{chars.length < SECRET_LENGTH && <b className="key-gap" />}
+			{secret && parseHash(secret).secret.length < SECRET_LENGTH && <b className="key-gap" />}
 		</span>
 	);
 }

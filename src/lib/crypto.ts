@@ -1,11 +1,12 @@
 // The protocol and its limits are described in SECURITY.md. Keep both in step.
 import { ed25519 } from "@noble/curves/ed25519.js";
+import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { shake256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { combineSigners, ecSigner, expandSeedXof } from "@noble/post-quantum/hybrid.js";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { MAX_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_TEXT_LENGTH } from "./limits.ts";
-import { fromBase64, toBase64 } from "./link.ts";
+import { fromBase64, tidyPassphrase, toBase64, toBase64Url, toHash } from "./link.ts";
 
 // By default noble also accepts special public keys for which one signature fits several messages.
 const strictEd25519: typeof ed25519 = {
@@ -38,7 +39,10 @@ export type Message = {
 
 export type Room = {
 	name: string;
-	secret: string;
+	/** What follows the # in its link. */
+	hash: string;
+	/** Needs a passphrase as well as the link. */
+	locked: boolean;
 	/** What the relay sees instead of the room name. */
 	id: string;
 	key: CryptoKey;
@@ -48,8 +52,15 @@ export type Identity = { sender: string; publicKey: Uint8Array; secretKey: Uint8
 
 const sha256 = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 
-export async function openRoom(name: string, secret: string): Promise<Room> {
-	const base = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, [
+/** Slow and hungry for memory on purpose: people with the link could try passphrases on their own computers. */
+export async function stretchPassphrase(name: string, secret: string, passphrase: string) {
+	const salt = `${VERSION} passphrase ${name}\n${secret}`;
+	return toBase64Url(await scryptAsync(tidyPassphrase(passphrase), salt, { N: 2 ** 17, r: 8, p: 1, dkLen: 32 }));
+}
+
+/** The passphrase key comes from stretchPassphrase(). It adds to the secret and never replaces it. */
+export async function openRoom(name: string, secret: string, passphraseKey = ""): Promise<Room> {
+	const base = await crypto.subtle.importKey("raw", encoder.encode(secret + passphraseKey), "HKDF", false, [
 		"deriveKey",
 		"deriveBits"
 	]);
@@ -59,15 +70,20 @@ export async function openRoom(name: string, secret: string): Promise<Room> {
 		salt: encoder.encode(name),
 		info: encoder.encode(`${VERSION} ${purpose}`)
 	});
-	const [key, id] = await Promise.all([
+	const deriveBytes = async (purpose: string) =>
+		new Uint8Array(await crypto.subtle.deriveBits(hkdf(purpose), base, 256));
+	const [key, id, check] = await Promise.all([
 		crypto.subtle.deriveKey(hkdf("message key"), base, { name: "AES-GCM", length: 256 }, false, [
 			"encrypt",
 			"decrypt"
 		]),
-		crypto.subtle.deriveBits(hkdf("room id"), base, 256)
+		deriveBytes("room id"),
+		deriveBytes("passphrase check")
 	]);
 
-	return { name, secret, id: bytesToHex(new Uint8Array(id)), key };
+	const locked = passphraseKey !== "";
+	const hash = toHash(secret, locked ? toBase64Url(check).slice(0, 2) : undefined);
+	return { name, hash, locked, id: bytesToHex(id), key };
 }
 
 /** The keys one browser signs with in one room. The seed never leaves this browser. */

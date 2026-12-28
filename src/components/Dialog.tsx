@@ -81,8 +81,10 @@ export function RemoveDialog({ room, onClose }: { room: Room; onClose: () => voi
 			onClose={onClose}
 		>
 			<p className="mt-2 text-pretty text-soft">
-				This deletes the key and the messages from this browser. You can only come back with the link, which may
-				still be in your browser history. Nothing changes for the others.
+				This deletes the key and the messages from this browser. You can only come back with the link
+				{room.locked && " and the passphrase"}
+				{room.locked ? ". The link" : ", which"} may still be in your browser history. Nothing changes for the
+				others.
 			</p>
 			<form method="dialog" className="mt-4 flex flex-wrap gap-3">
 				<button className="btn-quiet flex-1 max-md:min-h-12" data-focus>

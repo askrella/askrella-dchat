@@ -1,40 +1,74 @@
-import { useHydrated, useNavigate } from "@tanstack/react-router";
+import { Link, useHydrated, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NO_AUTOFILL, useHost } from "../lib/browser";
 import { saveName, useOwnName } from "../lib/identity";
-import { MAX_NAME_LENGTH } from "../lib/limits";
-import { createSecret, toRoomName } from "../lib/link";
+import { MAX_NAME_LENGTH, MAX_PASSPHRASE_LENGTH, MIN_PASSPHRASE_LENGTH } from "../lib/limits";
+import { createSecret, tidyPassphrase, toRoomName } from "../lib/link";
 import { KeyStrip, RoomLink } from "./Key";
 
 const MAX_ROOM_NAME_LENGTH = 60;
 
-/** What both forms below have in common: a new key, two fields and the way into the new room. */
+const PROBLEMS = {
+	room: "Give the room a name with at least one letter or number.",
+	name: "Enter your name. Everyone in the room sees it.",
+	passphrase: `The passphrase needs at least ${MIN_PASSPHRASE_LENGTH} characters. Four random words are a good one.`,
+	saving: "The room could not be created. The memory or storage of this browser may be full."
+};
+
+/** What both forms below have in common: a new key, the fields and the way into the new room. */
 function useRoomForm(onRoomChange?: (room: string) => void) {
 	const navigate = useNavigate();
 	const id = useId();
 	const [secret] = useState(createSecret);
 	const [room, setRoom] = useState("");
-	const [missing, setMissing] = useState<"room" | "name">();
+	const [problem, setProblem] = useState<keyof typeof PROBLEMS>();
+	const [creating, setCreating] = useState(false);
+	const [locked, setLocked] = useState(false);
 	const roomInput = useRef<HTMLInputElement>(null);
 	const nameInput = useRef<HTMLInputElement>(null);
+	const passphraseInput = useRef<HTMLInputElement>(null);
 
 	function changeRoom(value: string) {
 		setRoom(value);
-		setMissing(undefined);
+		setProblem(undefined);
 		onRoomChange?.(value);
 	}
 
 	// Once: text typed before the page was ready, or kept by the browser on the way back.
 	useEffect(() => {
 		if (roomInput.current?.value) changeRoom(roomInput.current.value);
+		if (passphraseInput.current?.value) setLocked(true);
 	}, []);
 
-	function submit(event: FormEvent) {
+	async function submit(event: FormEvent) {
 		event.preventDefault();
+		if (creating) return;
+		const slug = toRoomName(room);
 		const name = nameInput.current!.value.trim();
-		if (!toRoomName(room) || !name) {
-			setMissing(toRoomName(room) ? "name" : "room");
-			return (toRoomName(room) ? nameInput : roomInput).current!.focus();
+		const passphrase = tidyPassphrase(passphraseInput.current?.value ?? "");
+		if (!slug) {
+			setProblem("room");
+			return roomInput.current!.focus();
+		}
+		if (!name) {
+			setProblem("name");
+			return nameInput.current!.focus();
+		}
+		if (passphrase && passphrase.length < MIN_PASSPHRASE_LENGTH) {
+			setProblem("passphrase");
+			return passphraseInput.current!.focus();
+		}
+		let hash = secret;
+		if (passphrase) {
+			setCreating(true);
+			try {
+				// Loaded here so that the start page does not carry the crypto code.
+				const { createLockedRoom } = await import("../lib/rooms");
+				hash = await createLockedRoom(slug, secret, passphrase);
+			} catch {
+				setCreating(false);
+				return setProblem("saving");
+			}
 		}
 		try {
 			saveName(name);
@@ -43,8 +77,8 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 		}
 		void navigate({
 			to: "/r/$room",
-			params: { room: toRoomName(room) },
-			hash: secret,
+			params: { room: slug },
+			hash,
 			state: { created: true }
 		});
 	}
@@ -52,8 +86,9 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 	return {
 		secret,
 		slug: toRoomName(room),
-		missing,
-		submit,
+		submit: (event: FormEvent) => void submit(event),
+		creating,
+		locked,
 		// Without this, Enter would send the names to the server while the page is still loading.
 		ready: useHydrated(),
 		roomField: {
@@ -62,7 +97,7 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 			placeholder: "Friday dinner",
 			maxLength: MAX_ROOM_NAME_LENGTH,
 			...NO_AUTOFILL,
-			"aria-invalid": missing === "room",
+			"aria-invalid": problem === "room",
 			"aria-describedby": `${id}-note`,
 			onChange: (event: { target: HTMLInputElement }) => changeRoom(event.target.value)
 		},
@@ -73,17 +108,28 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 			placeholder: "Ada",
 			maxLength: MAX_NAME_LENGTH,
 			...NO_AUTOFILL,
-			"aria-invalid": missing === "name",
+			"aria-invalid": problem === "name",
 			"aria-describedby": `${id}-note`,
-			onChange: () => setMissing(undefined)
+			onChange: () => setProblem(undefined)
+		},
+		passphraseField: {
+			...NO_AUTOFILL,
+			id: `${id}-passphrase`,
+			ref: passphraseInput,
+			maxLength: MAX_PASSPHRASE_LENGTH,
+			autoCapitalize: "none",
+			autoCorrect: "off",
+			spellCheck: false,
+			"aria-invalid": problem === "passphrase",
+			"aria-describedby": `${id}-passphrase-note ${id}-note`,
+			onChange: (event: { target: HTMLInputElement }) => {
+				setLocked(event.target.value.trim() !== "");
+				setProblem(undefined);
+			}
 		},
 		note: (text: ReactNode, className: string, errorClassName: string) => (
-			<p id={`${id}-note`} role={missing && "alert"} className={missing ? errorClassName : className}>
-				{missing === "room"
-					? "Give the room a name with at least one letter or number."
-					: missing === "name"
-						? "Enter your name. Everyone in the room sees it."
-						: text}
+			<p id={`${id}-note`} role={problem && "alert"} className={problem ? errorClassName : className}>
+				{problem ? PROBLEMS[problem] : text}
 			</p>
 		)
 	};
@@ -139,7 +185,13 @@ export function AddressBarForm({ onRoomChange }: { onRoomChange?: (room: string)
 				Create room
 			</button>
 			{note(
-				"The yellow part is the key. Your browser made it just now, and browsers never send it to a server.",
+				<>
+					The yellow part is the key. Your browser made it just now, and browsers never send it to a server.
+					Should the link alone not be enough?{" "}
+					<Link to="/new" className="underline underline-offset-[0.2em] hover:decoration-2">
+						Add a passphrase
+					</Link>
+				</>,
 				"max-w-104 text-sm leading-snug text-on-plum-soft lg:pl-4 lg:text-[0.9375rem]",
 				"max-w-104 text-sm leading-snug font-semibold text-[#ffbd7a] lg:pl-4 lg:text-[0.9375rem]"
 			)}
@@ -149,7 +201,8 @@ export function AddressBarForm({ onRoomChange }: { onRoomChange?: (room: string)
 
 /** For people who already have rooms. */
 export function NewRoomForm() {
-	const { secret, slug, submit, ready, roomField, nameField, note } = useRoomForm();
+	const { secret, slug, submit, creating, locked, ready, roomField, nameField, passphraseField, note } =
+		useRoomForm();
 
 	return (
 		<form className="mt-8 flex flex-1 flex-col gap-5" noValidate onSubmit={submit}>
@@ -165,18 +218,30 @@ export function NewRoomForm() {
 				</label>
 				<input {...nameField} className="field" />
 			</div>
+			<div>
+				<label htmlFor={passphraseField.id} className="mb-1.5 block font-semibold">
+					Passphrase <span className="font-normal text-soft">(optional)</span>
+				</label>
+				<input {...passphraseField} className="field" />
+				<p id={`${passphraseField.id}-note`} className="mt-1.5 text-[0.9375rem] text-pretty text-soft">
+					With one, the link alone doesn’t open the room. Keep it somewhere safe: nobody can recover or change
+					it.
+				</p>
+			</div>
 			<div className="min-h-38 rounded-plate bg-plate px-4.5 pt-3 pb-4 text-[0.9375rem] text-on-plum-soft on-plum md:min-h-33 [&_strong]:text-on-plum">
 				{ready && <RoomLink room={slug || "…"} secret={secret} />}
 				<p className="mt-1.5 leading-snug">
 					This will be the link to your room. The yellow part is the key, made just now in this browser.
+					{locked && " The passphrase adds four characters in front of it."}
 				</p>
 			</div>
 			{note(null, "hidden", "font-semibold text-danger")}
 			<button
 				className="btn-primary min-w-[min(12rem,100%)] max-md:mt-auto max-md:min-h-13 max-md:text-lg md:self-start"
 				disabled={!ready}
+				aria-disabled={creating}
 			>
-				Create room
+				{creating ? "Creating…" : "Create room"}
 			</button>
 		</form>
 	);

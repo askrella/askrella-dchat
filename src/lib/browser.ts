@@ -14,6 +14,14 @@ export const NO_AUTOFILL = {
 	"data-lpignore": true
 };
 
+/** Returns whether there is one. */
+export function focusHeading() {
+	// The rooms list has a heading of its own, which only phones show.
+	const heading = [...document.querySelectorAll("h1")].find(element => element.offsetParent);
+	heading?.focus({ preventScroll: true });
+	return heading !== undefined;
+}
+
 /** The server cannot know for sure under which address people see it. */
 export const useHost = () => (useHydrated() ? location.host : "…");
 

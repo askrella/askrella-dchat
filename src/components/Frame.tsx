@@ -118,7 +118,7 @@ function RoomRow({ state, waiting, onRemove }: RoomRowProps) {
 			<Link
 				to="/r/$room"
 				params={{ room: room.name }}
-				hash={room.secret}
+				hash={room.hash}
 				activeOptions={{ includeHash: true }}
 				className="group/link block rounded-xl px-3 py-3.25 no-underline hover:bg-frame-raised focus-visible:-outline-offset-3 md:rounded-r-none md:px-3.5 md:py-2.75 aria-[current=page]:md:bg-canvas aria-[current=page]:md:text-ink"
 			>

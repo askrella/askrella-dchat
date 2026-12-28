@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Chat } from "../components/Chat";
 import { DeadEnd } from "../components/Frame";
-import { isSecret } from "../lib/link";
+import { Unlock } from "../components/Unlock";
+import { isSecret, parseHash, SECRET_LENGTH } from "../lib/link";
 import { formatRoomName } from "../lib/text";
 
 declare module "@tanstack/react-router" {
@@ -19,17 +20,18 @@ export const Route = createFileRoute("/_app/r/$room")({
 	loader: async ({ params, location }) => {
 		// Browsers only offer Web Crypto on HTTPS and localhost. The layout says so.
 		if (!isSecureContext) return;
-		const hasSecret: boolean = isSecret(location.hash);
-		if (!hasSecret) return { incompleteSecret: location.hash };
+		const hasSecret: boolean = isSecret(parseHash(location.hash).secret);
+		if (!hasSecret) return { incompleteHash: location.hash };
 		// Loaded here so that the start page does not carry the crypto code.
 		const { enterRoom } = await import("../lib/rooms");
 		const roomId = await enterRoom(params.room, location.hash);
+		if (roomId === undefined) return { lockedHash: location.hash };
 		return { roomId, created: location.state.created ?? false };
 	},
 	head: ({ params, loaderData }) => ({
 		meta: [
 			{
-				title: `${loaderData?.incompleteSecret !== undefined ? "Incomplete link" : formatRoomName(params.room)} | DChat`
+				title: `${loaderData?.incompleteHash !== undefined ? "Incomplete link" : formatRoomName(params.room)} | DChat`
 			}
 		]
 	}),
@@ -41,8 +43,11 @@ function RoomPage() {
 	const { room } = Route.useParams();
 	if (!data) return null;
 	if (data.roomId !== undefined) return <Chat key={data.roomId} roomId={data.roomId} created={data.created} />;
+	if (data.lockedHash !== undefined) {
+		return <Unlock key={`${room}#${data.lockedHash}`} room={room} hash={data.lockedHash} />;
+	}
 
-	const secret = data.incompleteSecret;
+	const { mark, secret } = parseHash(data.incompleteHash);
 	if (!secret) {
 		return (
 			<DeadEnd
@@ -54,13 +59,13 @@ function RoomPage() {
 			</DeadEnd>
 		);
 	}
-	const isShort = secret.length < 43;
+	const isShort = secret.length < SECRET_LENGTH;
 	return (
 		<DeadEnd
 			title={isShort ? "This link was cut off." : "This link is damaged."}
 			link={{
 				room,
-				secret: secret.slice(0, 43),
+				secret: mark + secret.slice(0, SECRET_LENGTH),
 				note: `The key ${isShort ? "has" : "should have 43 characters and has"} ${secret.length}${isShort ? " of 43 characters" : ""}.`
 			}}
 		>

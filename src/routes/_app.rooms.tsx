@@ -17,7 +17,7 @@ function RoomsPage() {
 	const last = loadLastRoom();
 	const { room } = rooms.find(({ room }) => room.id === last) ?? rooms[0] ?? {};
 	return room ? (
-		<Navigate to="/r/$room" params={{ room: room.name }} hash={room.secret} replace />
+		<Navigate to="/r/$room" params={{ room: room.name }} hash={room.hash} replace />
 	) : (
 		<Navigate to="/new" replace />
 	);

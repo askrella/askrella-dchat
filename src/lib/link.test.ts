@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSecret, isSecret, toRoomName } from "./link.ts";
+import { createSecret, isSecret, parseHash, tidyPassphrase, toHash, toRoomName } from "./link.ts";
 
 test("a cut off key is not taken for a key", () => {
 	const secret = createSecret();
@@ -8,6 +8,26 @@ test("a cut off key is not taken for a key", () => {
 	assert.ok(!isSecret(secret.slice(0, -1)));
 	assert.ok(!isSecret(`${secret}.`));
 	assert.ok(!isSecret(""));
+});
+
+test("a link says whether the room has a passphrase", () => {
+	const secret = createSecret();
+	assert.deepEqual(parseHash(toHash(secret)), { mark: "", check: undefined, secret });
+	assert.deepEqual(parseHash(toHash(secret, "-_")), { mark: "p-_.", check: "-_", secret });
+	// A key that happens to start like the mark is still a key.
+	assert.equal(parseHash(`pab${secret.slice(3)}`).secret, `pab${secret.slice(3)}`);
+});
+
+test("a cut off link to a room with a passphrase does not open one without", () => {
+	const hash = toHash(createSecret(), "ab");
+	for (let length = 0; length < hash.length; length++) {
+		assert.ok(!isSecret(parseHash(hash.slice(0, length)).secret), `${length} characters`);
+	}
+});
+
+test("a passphrase is the same on every keyboard", () => {
+	assert.equal(tidyPassphrase("  Gru\u0308ner\u00a0 Tee "), "Gr\u00fcner Tee");
+	assert.notEqual(tidyPassphrase("Tee"), tidyPassphrase("tee"));
 });
 
 test("room names are safe in a URL path", () => {

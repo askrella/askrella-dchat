@@ -224,12 +224,15 @@ function Questions() {
 	const questions: [string, ReactNode][] = [
 		[
 			"What if the link leaks?",
-			"Whoever has it can read everything written so far and write in the room. A link can’t be revoked. Open a new room and send that link to the people you want."
+			"Whoever has it can read everything written so far and write in the room. A link can’t be revoked. Open a new room and send that link to the people you want. If you give a room a passphrase when you create it, a leaked link alone opens nothing."
 		],
-		["So how should I send it?", "In a way you trust. The room is only as safe as the way its link travels."],
+		[
+			"So how should I send it?",
+			"In a way you trust. The room is only as safe as the way its link travels. If it has a passphrase, send that another way."
+		],
 		[
 			"Who can read along?",
-			"Everyone with the link. The server can’t: it stores encrypted data under an ID made from the link. It does see IP addresses, and when and how much is sent."
+			"Everyone with the link, and with the passphrase if there is one. The server can’t: it stores encrypted data under an ID made from the link. It does see IP addresses, and when and how much is sent."
 		],
 		[
 			"What do I still have to trust?",

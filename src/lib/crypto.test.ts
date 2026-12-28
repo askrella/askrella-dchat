@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decryptMessage, encryptMessage, openIdentity, openRoom, type Room } from "./crypto.ts";
+import { decryptMessage, encryptMessage, openIdentity, openRoom, stretchPassphrase, type Room } from "./crypto.ts";
 import { MAX_PAYLOAD_LENGTH } from "./limits.ts";
-import { createSecret, fromBase64, toBase64 } from "./link.ts";
+import { createSecret, fromBase64, parseHash, toBase64 } from "./link.ts";
 
 const secret = createSecret();
 const room = await openRoom("team", secret);
@@ -40,6 +40,35 @@ test("another secret or room name gives another room and cannot read it", async 
 		assert.notEqual(other.id, room.id);
 		assert.equal(await decryptMessage(other, payload), null);
 	}
+});
+
+test("a room with a passphrase needs the link and the passphrase", async () => {
+	const open = async (name: string, key: string, passphrase: string) =>
+		openRoom(name, key, await stretchPassphrase(name, key, passphrase));
+	const locked = await open("team", secret, "vier zufällige Wörter");
+	const payload = await encryptMessage(locked, ada, "Ada", "hi");
+
+	assert.ok(locked.locked && !room.locked);
+	assert.equal(parseHash(locked.hash).secret, secret);
+	const same = await open("team", secret, " vier zufa\u0308llige  Wörter ");
+	assert.deepEqual([same.id, same.hash], [locked.id, locked.hash]);
+	assert.equal((await decryptMessage(same, payload))?.text, "hi");
+
+	const others = {
+		"no passphrase": room,
+		"wrong passphrase": await open("team", secret, "vier zufällige Worte"),
+		"wrong key": await open("team", createSecret(), "vier zufällige Wörter")
+	};
+	for (const [name, other] of Object.entries(others)) {
+		assert.notEqual(other.id, locked.id, name);
+		assert.equal(await decryptMessage(other, payload), null, name);
+	}
+});
+
+test("links and rooms from before passphrases stay the same", async () => {
+	const { id, hash } = await openRoom("Friday-dinner", "k9P2mV8xQ4rT7wN1bL6cF3hJ0yD5sA8eZ2uG9vX4mR1");
+	assert.equal(id, "96b0b83b2404c1f0b48a457d680da2cfc8c050c5c2a689da72c5b3821b191c36");
+	assert.equal(hash, "k9P2mV8xQ4rT7wN1bL6cF3hJ0yD5sA8eZ2uG9vX4mR1");
 });
 
 test("the relay cannot change a message", async () => {

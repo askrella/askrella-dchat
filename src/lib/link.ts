@@ -2,16 +2,31 @@
 export const toBase64 = (bytes: Uint8Array) => btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
 export const fromBase64 = (text: string) => Uint8Array.from(atob(text), char => char.charCodeAt(0));
 
+/** The variant that is safe in a URL. */
+export const toBase64Url = (bytes: Uint8Array) =>
+	toBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+
+export const SECRET_LENGTH = 43;
+
 /** 32 random bytes in the form a room link carries them. */
-export function createSecret() {
-	return toBase64(crypto.getRandomValues(new Uint8Array(32)))
-		.replaceAll("+", "-")
-		.replaceAll("/", "_")
-		.replace("=", "");
-}
+export const createSecret = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 
 /** False for a key that was cut off while copying. It would silently open another, empty room. */
 export const isSecret = (value: unknown): value is string => typeof value === "string" && /^[\w-]{43}$/.test(value);
+
+/**
+ * Stands before the key when the room has a passphrase, with two characters that reveal a typo.
+ * No key contains a dot, so a link that was cut off cannot pass for one without a passphrase.
+ */
+const PASSPHRASE_MARK = /^p([\w-]{2})\./;
+
+export const toHash = (secret: string, check?: string) => (check === undefined ? secret : `p${check}.${secret}`);
+
+/** What follows the # in a room link, in parts. */
+export function parseHash(hash: string) {
+	const [mark = "", check] = PASSPHRASE_MARK.exec(hash) ?? [];
+	return { mark, check, secret: hash.slice(mark.length) };
+}
 
 /** Turns whatever was typed into a name that is safe as one URL path segment. */
 export function toRoomName(input: string) {
@@ -20,3 +35,6 @@ export function toRoomName(input: string) {
 		.replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
 		.replace(/^-|-$/g, "");
 }
+
+/** The same characters can be typed in different ways, depending on the keyboard. */
+export const tidyPassphrase = (input: string) => input.normalize("NFKC").trim().replace(/\s+/g, " ");
