@@ -20,6 +20,10 @@ export default defineConfig(({ command, mode }) => {
 	}
 
 	return {
+		define: {
+			// Based on command rather than NODE_ENV so every build keeps its security headers.
+			__DCHAT_SERVE__: JSON.stringify(command === "serve")
+		},
 		server: { port: 3000 },
 		plugins: [devRelay, tailwindcss(), tanstackStart(), nitro(), viteReact()]
 	};

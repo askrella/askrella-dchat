@@ -1,18 +1,37 @@
 export type TextPart = { text: string; href?: string };
 
+const URL_PATTERN = /https?:\/\/[^\s<>"\p{Bidi_Control}\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]+/giu;
+
+function formatPunycodeUrl(raw: string, hostname: string) {
+	const schemeEnd = raw.indexOf("://") + 3;
+	const hostEnd = raw.slice(schemeEnd).search(/[\\/:?#]/);
+	const rest = hostEnd === -1 ? "" : raw.slice(schemeEnd + hostEnd);
+	return `${raw.slice(0, schemeEnd)}${hostname}${rest}`;
+}
+
 /** Splits a message into plain text and web links. */
 export function splitLinks(text: string): TextPart[] {
 	const parts: TextPart[] = [];
 	let end = 0;
-	// A link also ends at characters that switch the writing direction: they could disguise where it goes.
-	for (const match of text.matchAll(/https?:\/\/[^\s<>"\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gi)) {
+	// A link also ends at directional, control, and invisible characters: they could disguise where it goes.
+	for (const match of text.matchAll(URL_PATTERN)) {
 		// Punctuation at the end belongs to the sentence, and ")" only to a link that opened one.
 		let href = match[0];
 		const trailing = href.includes("(") ? ".,;:!?'…" : ".,;:!?'…)";
 		while (trailing.includes(href.at(-1)!)) href = href.slice(0, -1);
-		if (!URL.canParse(href)) continue;
+		const afterScheme = href.slice(href.indexOf("://") + 3);
+		if (/^[/\\]/.test(afterScheme)) continue;
+		const parsed = URL.parse(href);
+		if (!parsed) continue;
+		// Skip URLs with userinfo (e.g. https://trusted@evil.example): they disguise the real host.
+		const authority = afterScheme.split(/[/?#]/, 1)[0] ?? "";
+		if (parsed.username || parsed.password || authority.includes("@")) continue;
 		if (match.index > end) parts.push({ text: text.slice(end, match.index) });
-		parts.push({ text: href, href });
+		// Show punycode for IDN hosts so homoglyph domains cannot masquerade as ASCII ones.
+		const display = parsed.hostname.split(".").some(label => label.startsWith("xn--"))
+			? formatPunycodeUrl(href, parsed.hostname)
+			: href;
+		parts.push({ text: display, href: parsed.href });
 		end = match.index + href.length;
 	}
 	if (end < text.length) parts.push({ text: text.slice(end) });

@@ -89,7 +89,8 @@ export function MessageGroup({ group, own, color, namesake, isWaiting, newSince 
 					>
 						{index > 0 && (
 							<span className="sr-only">
-								<bdi>{name}</bdi>, {formatTime(message.sentAt)}:
+								<bdi>{name}</bdi>
+								{namesake && ` (Code ${namesake.code})`}, {formatTime(message.sentAt)}:
 							</span>
 						)}
 						<p dir="auto" className="wrap-anywhere whitespace-pre-wrap">

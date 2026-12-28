@@ -1,8 +1,9 @@
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { focusHeading, NO_AUTOFILL } from "../lib/browser";
 import { MAX_PASSPHRASE_LENGTH } from "../lib/limits";
-import { unlockRoom } from "../lib/rooms";
+import { isSecret, parseHash } from "../lib/link";
+import { createRoom, unlockRoom } from "../lib/rooms";
 import { formatRoomName } from "../lib/text";
 import { Page } from "./Frame";
 
@@ -83,6 +84,55 @@ export function Unlock({ room, hash }: { room: string; hash: string }) {
 					{problem ? PROBLEMS[problem] : "You only need it once in this browser."}
 				</p>
 			</form>
+		</Page>
+	);
+}
+
+/** Asks before saving an unlocked room that this browser has not opened yet, so redirects cannot add rooms silently. */
+export function JoinRoom({ room, hash }: { room: string; hash: string }) {
+	const router = useRouter();
+	const [failed, setFailed] = useState(false);
+
+	async function open() {
+		const { secret, check } = parseHash(hash);
+		if (check !== undefined || !isSecret(secret)) return;
+		setFailed(false);
+		try {
+			createRoom(room, secret);
+		} catch {
+			return setFailed(true);
+		}
+		await router.invalidate();
+		setTimeout(focusHeading, 100);
+	}
+
+	return (
+		<Page title="Open this room?">
+			<p className="mt-3.5 text-lg text-pretty text-soft">
+				This link opens{" "}
+				<strong className="font-[650] text-ink">
+					<bdi>{formatRoomName(room)}</bdi>
+				</strong>{" "}
+				and saves its key in this browser so you can come back to it.
+			</p>
+			{failed && (
+				<p role="alert" className="mt-3 font-semibold text-danger">
+					{PROBLEMS.failed}
+				</p>
+			)}
+			<div className="mt-6 flex flex-wrap gap-3">
+				<button
+					type="button"
+					className="btn-primary max-md:min-h-12 max-md:flex-1"
+					onClick={() => void open()}
+					autoFocus
+				>
+					Open room
+				</button>
+				<Link to="/rooms" className="btn-quiet max-md:min-h-12 max-md:flex-1">
+					Your rooms
+				</Link>
+			</div>
 		</Page>
 	);
 }

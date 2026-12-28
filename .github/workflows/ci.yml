@@ -14,10 +14,12 @@ concurrency:
 
 jobs:
   check:
-    # A runner of our own, only for this repository. Code from forks must never run on it. This line alone does not ensure
-    # that, because a pull request can change it: the settings only let collaborators open pull requests, and runs from
-    # outside need an approval.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # A runner of our own, only for this repository. Code from forks and unreviewed Dependabot PRs must never run on it.
+    # This line alone does not ensure fork isolation, because a pull request can change it: repository settings must also
+    # restrict fork pull requests and approvals.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     runs-on: dchat-runner
     timeout-minutes: 10
     steps:

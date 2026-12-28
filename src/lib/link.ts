@@ -7,12 +7,17 @@ export const toBase64Url = (bytes: Uint8Array) =>
 	toBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 export const SECRET_LENGTH = 43;
+export const MAX_ROOM_NAME_LENGTH = 200;
 
 /** 32 random bytes in the form a room link carries them. */
 export const createSecret = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 
 /** False for a key that was cut off while copying. It would silently open another, empty room. */
 export const isSecret = (value: unknown): value is string => typeof value === "string" && /^[\w-]{43}$/.test(value);
+
+/** Rejects empty, oversized, or control-character room names (including NUL, which collides in HKDF salt padding). */
+export const isValidRoomName = (value: unknown): value is string =>
+	typeof value === "string" && value.length > 0 && value.length <= MAX_ROOM_NAME_LENGTH && !/\p{Cc}/u.test(value);
 
 /**
  * Stands before the key when the room has a passphrase, with two characters that reveal a typo.

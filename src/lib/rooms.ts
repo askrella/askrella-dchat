@@ -8,9 +8,10 @@ import {
 	type Identity,
 	type Message,
 	type Room
-} from "./crypto";
-import type { StoredMessage } from "./history";
-import { createSecret, isSecret, parseHash } from "./link";
+} from "./crypto.ts";
+import type { StoredMessage } from "./history.ts";
+import { clearLastRoom } from "./lastRoom.ts";
+import { createSecret, isSecret, isValidRoomName, parseHash } from "./link.ts";
 
 const ROOMS_KEY = "dchat:rooms";
 
@@ -50,17 +51,20 @@ type State = {
 	waiting: ReadonlySet<string>;
 };
 
+type AcceptedMessage = { hash: string; order: number; message: Message };
+
 type Entry = {
 	room: Room;
 	identity: Identity;
 	saved: SavedRoom;
-	messages: Map<string, Message>;
-	/** Message id for each stored payload, null for one that was not valid. Saves checking it twice. */
-	checked: Map<string, string | null>;
+	messages: Map<string, AcceptedMessage>;
+	nextOrder: number;
+	/** Message id for each accepted stored payload. Saves checking confirmed payloads twice. */
+	checked: Map<string, string>;
 	waiting: Set<string>;
 };
 
-type Relay = typeof import("./relay");
+type Relay = typeof import("./relay.ts");
 
 const EMPTY: State = { ready: false, online: false, rooms: [], waiting: new Set() };
 
@@ -68,7 +72,18 @@ let state = EMPTY;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let started: Promise<Relay> | undefined;
 const entries = new Map<string, Entry>();
+const drafts = new Map<string, string>();
 const listeners = new Set<() => void>();
+
+/** Unsent text per room, kept only in memory and cleared whenever a room is removed. */
+export const getDraft = (roomId: string) => drafts.get(roomId) ?? "";
+export function setDraft(roomId: string, text: string) {
+	if (text) drafts.set(roomId, text);
+	else drafts.delete(roomId);
+}
+export const clearDraft = (roomId: string) => {
+	drafts.delete(roomId);
+};
 
 /** Skips damaged entries: signing with a missing seed would mean signing with keys anyone can derive. */
 function readRooms(): SavedRoom[] {
@@ -77,7 +92,7 @@ function readRooms(): SavedRoom[] {
 		if (!Array.isArray(value)) return [];
 		return value.filter(
 			room =>
-				typeof room?.name === "string" &&
+				isValidRoomName(room?.name) &&
 				isSecret(room.secret) &&
 				(room.passphraseKey === undefined || isSecret(room.passphraseKey)) &&
 				isSecret(room.seed) &&
@@ -110,7 +125,12 @@ function refresh() {
 }
 
 function toRoomState({ room, identity, saved, messages }: Entry): RoomState {
-	const sorted = [...messages.values()].sort((a, b) => a.sentAt - b.sentAt);
+	const sorted = [...messages.values()]
+		.sort(
+			(a, b) =>
+				a.message.sentAt - b.message.sentAt || a.order - b.order || a.message.id.localeCompare(b.message.id)
+		)
+		.map(({ message }) => message);
 	const fromOthers = sorted.filter(message => message.sender !== identity.sender).length;
 	return {
 		room,
@@ -121,21 +141,31 @@ function toRoomState({ room, identity, saved, messages }: Entry): RoomState {
 	};
 }
 
-async function check(entry: Entry, { hash, payload, receivedAt, waiting }: StoredMessage) {
+async function check(entry: Entry, { hash, payload, receivedAt, order, waiting }: StoredMessage): Promise<boolean> {
 	let id = entry.checked.get(hash);
 	if (id === undefined) {
 		const message = await decryptMessage(entry.room, payload);
-		id = message?.id ?? null;
+		if (!message) return false;
+		const existing = entry.messages.get(message.id);
+		// Reject duplicate message ids with a different ciphertext so reloads cannot rewrite earlier messages.
+		if (existing && existing.hash !== hash) return false;
+		id = message.id;
 		entry.checked.set(hash, id);
-		// The first one stays. A date in the future would keep a message at the end and its room on top.
-		if (message && !entry.messages.has(message.id)) {
-			entry.messages.set(message.id, { ...message, sentAt: Math.min(message.sentAt, receivedAt) });
+		if (!existing) {
+			const seq = order ?? ++entry.nextOrder;
+			entry.nextOrder = Math.max(entry.nextOrder, seq);
+			// The first one stays. A date in the future would keep a message at the end and its room on top.
+			entry.messages.set(id, {
+				hash,
+				order: seq,
+				message: { ...message, sentAt: Math.min(message.sentAt, receivedAt) }
+			});
 		}
 	}
-	if (id === null) return;
 	if (waiting) entry.waiting.add(id);
 	else entry.waiting.delete(id);
 	refresh();
+	return true;
 }
 
 async function attach(saved: SavedRoom, relay: Relay) {
@@ -143,31 +173,49 @@ async function attach(saved: SavedRoom, relay: Relay) {
 		openRoom(saved.name, saved.secret, saved.passphraseKey),
 		openIdentity(saved.seed)
 	]);
+	// Re-check storage in case another tab removed the room while keys were derived.
+	if (!readRooms().some(item => isSameRoom(item, saved))) return undefined;
 	const known = entries.get(room.id);
 	if (known) {
 		known.saved = saved;
 		return room.id;
 	}
-	const entry: Entry = { room, identity, saved, messages: new Map(), checked: new Map(), waiting: new Set() };
+	const entry: Entry = {
+		room,
+		identity,
+		saved,
+		messages: new Map(),
+		nextOrder: 0,
+		checked: new Map(),
+		waiting: new Set()
+	};
 	entries.set(room.id, entry);
 	await relay.subscribe(room.id, message => check(entry, message));
 	return room.id;
 }
 
-async function syncWithStorage(relay: Relay) {
-	const saved = readRooms();
-	await Promise.all(saved.map(room => attach(room, relay)));
+function dropRemovedEntries(saved: SavedRoom[], relay: Relay) {
 	for (const [id, entry] of entries) {
 		if (saved.some(room => isSameRoom(room, entry.saved))) continue;
 		relay.unsubscribe(id);
 		entries.delete(id);
+		clearDraft(id);
+		clearLastRoom(id);
 	}
+}
+
+async function syncWithStorage(relay: Relay) {
+	const saved = readRooms();
+	// Unsubscribe removed rooms before deriving keys for remaining rooms, closing cross-tab re-persistence races.
+	dropRemovedEntries(saved, relay);
+	await Promise.all(saved.map(room => attach(room, relay)));
+	dropRemovedEntries(readRooms(), relay);
 	refresh();
 }
 
 /** Opens all saved rooms once. Everything below needs a secure context, see the room route. */
 function start() {
-	started ??= import("./relay").then(async relay => {
+	started ??= import("./relay.ts").then(async relay => {
 		await relay.database;
 		const onStatus = () => {
 			state = { ...state, online: relay.isOnline() };
@@ -194,22 +242,41 @@ function saveRoom(keys: RoomKeys) {
 	updateRooms(rooms => [...rooms, { ...keys, seed: createSecret(), openedAt: Date.now(), seen: 0 }]);
 }
 
-/** Returns the id of the room, or undefined while its passphrase is not known in this browser. */
+/** Returns the id of an already-saved room matching the link, or undefined if confirmation or passphrase is needed. */
 export async function enterRoom(name: string, hash: string) {
+	if (!isValidRoomName(name)) return undefined;
 	const relay = await start();
 	const { secret, check } = parseHash(hash);
-	if (check === undefined) saveRoom({ name, secret });
-	const saved = readRooms().find(
+	const candidates = readRooms().filter(
 		room => room.name === name && room.secret === secret && !room.passphraseKey === (check === undefined)
 	);
+	let saved: SavedRoom | undefined;
+	if (check === undefined) {
+		saved = candidates[0];
+	} else {
+		for (const candidate of candidates) {
+			if ((await openRoom(candidate.name, candidate.secret, candidate.passphraseKey)).hash === hash) {
+				saved = candidate;
+				break;
+			}
+		}
+	}
 	if (!saved) return undefined;
 	const id = await attach(saved, relay);
+	if (!id) return undefined;
 	refresh();
 	return id;
 }
 
+/** Saves an unlocked room after explicit user action, so that enterRoom() opens it. */
+export function createRoom(name: string, secret: string) {
+	if (!isValidRoomName(name) || !isSecret(secret)) throw new Error("invalid room");
+	saveRoom({ name, secret });
+}
+
 /** Saves the room, so that enterRoom() opens it. Returns what follows the # in its link. */
 export async function createLockedRoom(name: string, secret: string, passphrase: string) {
+	if (!isValidRoomName(name) || !isSecret(secret)) throw new Error("invalid room");
 	const passphraseKey = await stretchPassphrase(name, secret, passphrase);
 	const { hash } = await openRoom(name, secret, passphraseKey);
 	saveRoom({ name, secret, passphraseKey });
@@ -218,7 +285,9 @@ export async function createLockedRoom(name: string, secret: string, passphrase:
 
 /** Saves the room as well, but only if the passphrase fits the link. Returns whether it does. */
 export async function unlockRoom(name: string, hash: string, passphrase: string) {
+	if (!isValidRoomName(name)) return false;
 	const { secret } = parseHash(hash);
+	if (!isSecret(secret)) return false;
 	const passphraseKey = await stretchPassphrase(name, secret, passphrase);
 	// The link tells typos apart. Without that, a wrong passphrase would open another, empty room.
 	if ((await openRoom(name, secret, passphraseKey)).hash !== hash) return false;
@@ -230,10 +299,30 @@ export async function unlockRoom(name: string, hash: string, passphrase: string)
 export async function forgetRoom(id: string) {
 	const entry = entries.get(id);
 	if (!entry) return;
+	// Remove synchronously from memory and storage before awaiting so storage events cannot re-attach a zombie entry.
 	entries.delete(id);
+	clearDraft(id);
+	clearLastRoom(id);
 	updateRooms(rooms => rooms.filter(room => !isSameRoom(room, entry.saved)));
 	refresh();
-	await (await start()).forget(id);
+
+	const relay = await start();
+	relay.unsubscribe(id);
+	// Also clean up any other saved entry that derives this same room id.
+	const collisions: RoomKeys[] = [];
+	for (const candidate of readRooms()) {
+		try {
+			if ((await openRoom(candidate.name, candidate.secret, candidate.passphraseKey)).id === id) {
+				collisions.push(candidate);
+			}
+		} catch {
+			// Skip unreadable entries.
+		}
+	}
+	if (collisions.length > 0) {
+		updateRooms(rooms => rooms.filter(room => !collisions.some(target => isSameRoom(room, target))));
+	}
+	await relay.forget(id);
 }
 
 export function markRead(id: string) {
@@ -249,7 +338,9 @@ export async function sendMessage(id: string, author: string, text: string) {
 	const relay = await start();
 	const entry = entries.get(id);
 	if (!entry) return;
-	await relay.publish(id, await encryptMessage(entry.room, entry.identity, author, text));
+	const payload = await encryptMessage(entry.room, entry.identity, author, text);
+	if (entries.get(id) !== entry) return;
+	await relay.publish(id, payload);
 }
 
 function subscribe(listener: () => void) {

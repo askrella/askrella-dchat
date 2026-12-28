@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSecret, isSecret, parseHash, tidyPassphrase, toHash, toRoomName } from "./link.ts";
+import {
+	createSecret,
+	isSecret,
+	isValidRoomName,
+	MAX_ROOM_NAME_LENGTH,
+	parseHash,
+	tidyPassphrase,
+	toHash,
+	toRoomName
+} from "./link.ts";
 
 test("a cut off key is not taken for a key", () => {
 	const secret = createSecret();
@@ -34,4 +43,13 @@ test("room names are safe in a URL path", () => {
 	assert.equal(toRoomName("  Team Lunch / Q3?#  "), "Team-Lunch-Q3");
 	assert.equal(toRoomName("Büro"), "Büro");
 	assert.equal(toRoomName(".."), "");
+});
+
+test("invalid room names with control characters or excessive length are rejected", () => {
+	assert.ok(isValidRoomName("Friday-dinner"));
+	assert.ok(isValidRoomName("Büro"));
+	assert.ok(!isValidRoomName(""));
+	assert.ok(!isValidRoomName("Friday-dinner\0"));
+	assert.ok(!isValidRoomName("line\nbreak"));
+	assert.ok(!isValidRoomName("a".repeat(MAX_ROOM_NAME_LENGTH + 1)));
 });

@@ -59,16 +59,15 @@ function useRoomForm(onRoomChange?: (room: string) => void) {
 			return passphraseInput.current!.focus();
 		}
 		let hash = secret;
-		if (passphrase) {
-			setCreating(true);
-			try {
-				// Loaded here so that the start page does not carry the crypto code.
-				const { createLockedRoom } = await import("../lib/rooms");
-				hash = await createLockedRoom(slug, secret, passphrase);
-			} catch {
-				setCreating(false);
-				return setProblem("saving");
-			}
+		setCreating(true);
+		try {
+			// Loaded here so that the start page does not carry the crypto code.
+			const { createLockedRoom, createRoom } = await import("../lib/rooms");
+			if (passphrase) hash = await createLockedRoom(slug, secret, passphrase);
+			else createRoom(slug, secret);
+		} catch {
+			setCreating(false);
+			return setProblem("saving");
 		}
 		try {
 			saveName(name);
