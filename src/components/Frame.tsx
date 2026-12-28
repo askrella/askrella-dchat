@@ -4,6 +4,7 @@ import { NO_AUTOFILL, useNow } from "../lib/browser";
 import type { Message, Room } from "../lib/crypto";
 import { saveName, useOwnName } from "../lib/identity";
 import { MAX_NAME_LENGTH } from "../lib/limits";
+import { cleanAuthorName } from "../lib/link";
 import { findNamesakes } from "../lib/people";
 import { useRooms, type RoomState } from "../lib/rooms";
 import { formatRoomName, formatWhen } from "../lib/text";
@@ -203,7 +204,7 @@ function OwnName() {
 				className="flex flex-wrap items-center gap-2"
 				onSubmit={event => {
 					event.preventDefault();
-					const newName = String(new FormData(event.currentTarget).get("name")).trim();
+					const newName = cleanAuthorName(String(new FormData(event.currentTarget).get("name")));
 					if (newName) saveName(newName);
 					setEditing(false);
 				}}

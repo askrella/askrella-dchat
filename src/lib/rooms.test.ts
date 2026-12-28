@@ -320,7 +320,8 @@ test("duplicate message.id payloads are rejected and arrival order is preserved 
 	);
 	assert.ok((stored[0]!.order ?? 0) < (stored[1]!.order ?? 0));
 
-	// Simulate relay database replacement (!sameStore): recovery must replay only accepted messages in arrival order.
+	// Simulate relay database replacement (!sameStore): recovery must replay only accepted messages in arrival order
+	// and defer saving the new storeId until all replayed messages are confirmed so interrupted recoveries resume.
 	const ws = FakeWebSocket.latest!;
 	ws.onclose?.();
 	await wait(2100);
@@ -330,6 +331,43 @@ test("duplicate message.id payloads are rejected and arrival order is preserved 
 	const replayed = reconnected.sent.filter(([type, id]) => type === "send" && id === roomId).map(([, , p]) => p);
 	assert.deepEqual(replayed, [first, second]);
 
+	// Echo back only the first message: position must NOT yet advance to the new storeId.
+	reconnected.receive(["messages", roomId, 1, [first]]);
+	await wait();
+	assert.notEqual((await historyModule.loadPosition(roomId))?.storeId, "fresh-store-after-reset");
+
+	// Echo back the second (final) message: now the new storeId is persisted.
+	reconnected.receive(["messages", roomId, 2, [second]]);
+	await wait();
+	assert.deepEqual(await historyModule.loadPosition(roomId), {
+		roomId,
+		storeId: "fresh-store-after-reset",
+		last: 2
+	});
+
 	await roomsModule.forgetRoom(roomId);
 	void relayModule;
+});
+
+test("joining 250 saved rooms on hello does not drop the connection", async () => {
+	const secret = createSecret();
+	const ids: string[] = [];
+	for (let i = 0; i < 250; i++) {
+		const name = `Room-${i}`;
+		roomsModule.createRoom(name, secret);
+		ids.push((await roomsModule.enterRoom(name, secret))!);
+	}
+	const ws = FakeWebSocket.latest!;
+	ws.onclose?.();
+	await wait(2100);
+	const fresh = FakeWebSocket.latest!;
+	fresh.receive(["hello", "store-250"]);
+	// Simulate immediate empty catch-up responses for all 250 rooms arriving while joins are queued.
+	for (const id of ids) fresh.receive(["messages", id, 0, []]);
+	await wait(200);
+	// Connection must remain open (not dropped after 200 frames).
+	assert.equal(fresh.readyState, FakeWebSocket.OPEN);
+	assert.equal(FakeWebSocket.latest, fresh);
+
+	for (const id of ids) await roomsModule.forgetRoom(id);
 });

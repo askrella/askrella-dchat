@@ -6,7 +6,7 @@ import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { combineSigners, ecSigner, expandSeedXof } from "@noble/post-quantum/hybrid.js";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { MAX_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_TEXT_LENGTH } from "./limits.ts";
-import { fromBase64, isValidRoomName, tidyPassphrase, toBase64, toBase64Url, toHash } from "./link.ts";
+import { cleanAuthorName, fromBase64, isValidRoomName, tidyPassphrase, toBase64, toBase64Url, toHash } from "./link.ts";
 
 // By default noble also accepts special public keys for which one signature fits several messages.
 const strictEd25519: typeof ed25519 = {
@@ -57,10 +57,6 @@ export async function stretchPassphrase(name: string, secret: string, passphrase
 	const salt = `${VERSION} passphrase ${name}\n${secret}`;
 	return toBase64Url(await scryptAsync(tidyPassphrase(passphrase), salt, { N: 2 ** 17, r: 8, p: 1, dkLen: 32 }));
 }
-
-/** Characters that can visually disguise or reverse an author name (keeps ZWJ/variation selectors for compound emoji). */
-const UNSAFE_AUTHOR =
-	/[\p{Bidi_Control}\p{Cc}\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180e\u200b\u200c\u2060-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
 
 /** The passphrase key comes from stretchPassphrase(). It adds to the secret and never replaces it. */
 export async function openRoom(name: string, secret: string, passphraseKey = ""): Promise<Room> {
@@ -149,8 +145,8 @@ export async function decryptMessage(room: Room, payload: string): Promise<Messa
 		const { id, author, text, sentAt } = JSON.parse(decoder.decode(body)) as Record<string, unknown>;
 		if (typeof id !== "string" || id.length > 36) return null;
 		if (typeof author !== "string" || author.length > MAX_NAME_LENGTH) return null;
-		const cleanAuthor = author.replace(UNSAFE_AUTHOR, "").trim();
-		if (!cleanAuthor.replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim()) return null;
+		const cleanAuthor = cleanAuthorName(author);
+		if (!cleanAuthor) return null;
 		if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return null;
 		// Date ends at 8.64e15 ms; anything beyond makes Intl throw while rendering.
 		if (typeof sentAt !== "number" || !(sentAt > 0 && sentAt <= 8.64e15)) return null;

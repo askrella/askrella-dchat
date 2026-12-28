@@ -43,3 +43,16 @@ export function toRoomName(input: string) {
 
 /** The same characters can be typed in different ways, depending on the keyboard. */
 export const tidyPassphrase = (input: string) => input.normalize("NFKC").trim().replace(/\s+/g, " ");
+
+/**
+ * Characters that can visually disguise or reverse a display name.
+ * Keeps ZWNJ (U+200C, needed for Persian/Indic names), ZWJ (U+200D), and variation selectors for compound emoji.
+ */
+const UNSAFE_AUTHOR =
+	/[\p{Bidi_Control}\p{Cc}\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180e\u200b\u2060-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
+
+/** Cleans a display name for both forms and received messages; returns "" if nothing visible remains. */
+export function cleanAuthorName(input: string) {
+	const cleaned = input.replace(UNSAFE_AUTHOR, "").trim();
+	return cleaned.replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim() ? cleaned : "";
+}

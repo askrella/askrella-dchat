@@ -4,6 +4,7 @@ import { NO_AUTOFILL, useAfter, useMedia, useNetwork, useNow, usePageVisible } f
 import { saveName, useOwnName } from "../lib/identity";
 import { saveLastRoom } from "../lib/lastRoom";
 import { MAX_NAME_LENGTH, MAX_TEXT_LENGTH } from "../lib/limits";
+import { cleanAuthorName } from "../lib/link";
 import { assignColors, findNamesakes, groupMessages } from "../lib/people";
 import { getDraft, markRead, sendMessage, setDraft, useRooms, type RoomState } from "../lib/rooms";
 import { formatDay, formatRoomName, formatTime } from "../lib/text";
@@ -259,11 +260,12 @@ function NameForm({ name, onDone }: { name: string; onDone: () => void }) {
 	function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const input = event.currentTarget.elements.namedItem("name") as HTMLInputElement;
-		if (!input.value.trim()) {
+		const cleaned = cleanAuthorName(input.value);
+		if (!cleaned) {
 			setMissing(true);
 			return input.focus();
 		}
-		saveName(input.value.trim());
+		saveName(cleaned);
 		onDone();
 	}
 

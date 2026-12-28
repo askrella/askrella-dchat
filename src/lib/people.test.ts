@@ -63,10 +63,27 @@ test("names that only look equal count as equal", () => {
 		const namesake = findNamesakes([message("4f2c00", "Mina"), message("91be00", lookalike)], "me");
 		assert.equal(namesake({ sender: "91be00", author: lookalike })?.code, "91be", JSON.stringify(lookalike));
 	}
+	for (const [real, spoof] of [
+		["Ivan", "\u04c0van"],
+		["Lena", "\u13deena"],
+		["علی\u200cرضا", "علیرضا"]
+	] as const) {
+		const namesake = findNamesakes([message("4f2c00", real), message("91be00", spoof)], "me");
+		assert.equal(namesake({ sender: "91be00", author: spoof })?.code, "91be", JSON.stringify(spoof));
+	}
 });
 
 test("nobody else can simply be You", () => {
-	for (const spoof of ["you", "Y\u043eu", "\u03a5ou", "You\u2800", "\u0423\u043eu"]) {
+	for (const spoof of [
+		"you",
+		"Y\u043eu",
+		"\u03a5ou",
+		"You\u2800",
+		"\u0423\u043eu",
+		"Yo\u057d",
+		"Y\u1d0fu",
+		"\u028fou"
+	]) {
 		const namesake = findNamesakes([message("4f2c00", spoof)], "me");
 		assert.deepEqual(
 			namesake({ sender: "4f2c00", author: spoof }),

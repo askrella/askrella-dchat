@@ -304,25 +304,26 @@ export async function forgetRoom(id: string) {
 	clearDraft(id);
 	clearLastRoom(id);
 	updateRooms(rooms => rooms.filter(room => !isSameRoom(room, entry.saved)));
+	// Snapshot remaining saved rooms before awaiting so a quick reopen (which gets a new seed) is never deleted.
+	const remaining = readRooms();
 	refresh();
 
 	const relay = await start();
 	relay.unsubscribe(id);
-	// Also clean up any other saved entry that derives this same room id.
-	const collisions: RoomKeys[] = [];
-	for (const candidate of readRooms()) {
+	const collidingSeeds = new Set<string>();
+	for (const candidate of remaining) {
 		try {
 			if ((await openRoom(candidate.name, candidate.secret, candidate.passphraseKey)).id === id) {
-				collisions.push(candidate);
+				collidingSeeds.add(candidate.seed);
 			}
 		} catch {
 			// Skip unreadable entries.
 		}
 	}
-	if (collisions.length > 0) {
-		updateRooms(rooms => rooms.filter(room => !collisions.some(target => isSameRoom(room, target))));
+	if (collidingSeeds.size > 0) {
+		updateRooms(rooms => rooms.filter(room => !collidingSeeds.has(room.seed)));
 	}
-	await relay.forget(id);
+	if (!entries.has(id)) await relay.forget(id);
 }
 
 export function markRead(id: string) {

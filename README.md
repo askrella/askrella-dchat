@@ -95,15 +95,17 @@ npm start
 Both need HTTPS (`wss://` for the relay), because browsers only allow encryption on secure pages. Put a reverse proxy
 such as Caddy or Traefik in front.
 
-| Variable       | Default        | What it does                                    |
-| -------------- | -------------- | ----------------------------------------------- |
-| `VITE_RELAY`   | none           | Address of the relay, needed when building      |
-| `PORT`         | `3000`         | Port of the app                                 |
-| `RELAY_HOST`   | `localhost`    | Address the relay listens on                    |
-| `RELAY_PORT`   | `8765`         | Port the relay listens on                       |
-| `RELAY_FILE`   | `relay.sqlite` | Database with the encrypted messages            |
-| `RELAY_MAX_MB` | `1024`         | The relay stops accepting messages at this size |
-| `RELAY_ORIGIN` | any            | The only website whose visitors may connect     |
+| Variable                       | Default        | What it does                                                          |
+| ------------------------------ | -------------- | --------------------------------------------------------------------- |
+| `VITE_RELAY`                   | none           | Address of the relay, needed when building                            |
+| `PORT`                         | `3000`         | Port of the app                                                       |
+| `RELAY_HOST`                   | `localhost`    | Address the relay listens on                                          |
+| `RELAY_PORT`                   | `8765`         | Port the relay listens on                                             |
+| `RELAY_FILE`                   | `relay.sqlite` | Database with the encrypted messages                                  |
+| `RELAY_MAX_MB`                 | `1024`         | The relay stops accepting messages at this size                       |
+| `RELAY_ORIGIN`                 | any            | The only website whose visitors may connect                           |
+| `RELAY_MAX_CONNECTIONS`        | `1000`         | Maximum concurrent WebSocket connections                              |
+| `RELAY_MAX_CONNECTIONS_PER_IP` | `0` (off)      | Per-IP connection cap when exposing the relay without a reverse proxy |
 
 If the database gets lost, the browsers bring the history back.
 

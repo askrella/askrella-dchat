@@ -26,9 +26,29 @@ const MAX_CATCHUP_BYTES_PER_SECOND = 4_000_000;
 const MAX_BUFFERED_BYTES = 8_000_000;
 const MAX_TOTAL_BUFFERED_BYTES = 64_000_000;
 const MAX_CONNECTIONS = 1000;
-const MAX_CONNECTIONS_PER_IP = 100;
+// Off by default because production deployments sit behind a reverse proxy (Caddy/Traefik) sharing one remoteAddress.
+const MAX_CONNECTIONS_PER_IP = 0;
 const PING_MS = 30_000;
 const MAX_CLOSE_REASON_BYTES = 123;
+
+/** Normalizes remote addresses for per-IP limiting (collapses IPv4-mapped IPv6 and groups IPv6 by /64 prefix). */
+function ipBucket(address: string | undefined) {
+	if (!address) return "";
+	const raw = address.startsWith("::ffff:") ? address.slice(7) : address;
+	if (!raw.includes(":")) return raw;
+	// Expand "::" so all representations of a /64 prefix share one key.
+	const [left = "", right] = raw.toLowerCase().split("::");
+	const head = left ? left.split(":") : [];
+	const tail = right ? right.split(":") : [];
+	const full =
+		right === undefined
+			? head
+			: [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail];
+	return full
+		.slice(0, 4)
+		.map(part => part.padStart(4, "0"))
+		.join(":");
+}
 
 function closeReason(error: unknown) {
 	if (!(error instanceof Error)) return undefined;
@@ -121,7 +141,10 @@ export function startRelay({
 	let closing = false;
 
 	const web = createServer((_request, response) => response.end("DChat relay\n"));
-	web.maxConnections = maxConnections;
+	// Shorten HTTP timeouts so idle unupgraded sockets close quickly without blocking WebSocket slots.
+	web.headersTimeout = 10_000;
+	web.requestTimeout = 15_000;
+	web.keepAliveTimeout = 5_000;
 	const sockets = new WebSocketServer({
 		server: web,
 		autoPong: false,
@@ -129,7 +152,7 @@ export function startRelay({
 		verifyClient: ({ origin: from, req }: { origin: string; req: { socket: { remoteAddress?: string } } }) => {
 			if (origin && from !== origin) return false;
 			if (totalConnections >= maxConnections) return false;
-			const ip = req.socket.remoteAddress ?? "";
+			const ip = ipBucket(req.socket.remoteAddress);
 			if (maxConnectionsPerIp > 0 && (connectionsByIp.get(ip) ?? 0) >= maxConnectionsPerIp) return false;
 			return true;
 		}
@@ -154,7 +177,7 @@ export function startRelay({
 	sockets.on("connection", (socket, request) => {
 		// ws closes the connection itself, but without a listener any socket error would end the process.
 		socket.on("error", () => {});
-		const ip = request.socket.remoteAddress ?? "";
+		const ip = ipBucket(request.socket.remoteAddress);
 		if (
 			totalConnections >= maxConnections ||
 			(maxConnectionsPerIp > 0 && (connectionsByIp.get(ip) ?? 0) >= maxConnectionsPerIp)
@@ -251,6 +274,16 @@ export function startRelay({
 				// Same tick as the read above: nothing can arrive in between and get lost.
 				state.ready = true;
 				rooms.set(task.room, (rooms.get(task.room) ?? new Set()).add(socket));
+				// Wait for the socket to drain after non-empty batches (or under backpressure) so slow links are not cut off.
+				if (rows.length > 0 || socket.bufferedAmount > maxBufferedBytes / 4) {
+					catchUpActive = true;
+					const ok = send(["messages", task.room, last, payloads], () => {
+						catchUpActive = false;
+						pumpCatchUp();
+					});
+					if (!ok) catchUpActive = false;
+					return;
+				}
 				if (!send(["messages", task.room, last, payloads])) return;
 			}
 		}

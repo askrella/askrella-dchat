@@ -7,7 +7,7 @@ const RECONNECT_MS = 2000;
 const HEARTBEAT_MS = 15_000;
 const ANSWER_MS = 5000;
 const MAX_BATCH = 200;
-const MAX_QUEUED_FRAMES = 200;
+const MAX_QUEUED_BYTES = 16_000_000;
 const MAX_CLIENT_BUFFERED_BYTES = 1_000_000;
 const RECOVERY_CHUNK = 20;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -16,7 +16,13 @@ export { database } from "./history.ts";
 
 type Receive = (message: StoredMessage) => Promise<boolean>;
 
-type RoomEntry = { receive: Receive; known: Map<string, StoredMessage> };
+type RoomEntry = {
+	receive: Receive;
+	known: Map<string, StoredMessage>;
+	/** Hashes still awaiting confirmation from a new relay store; defers saving the new storeId until all arrive. */
+	replaying?: Set<string>;
+	pendingLast: number;
+};
 
 const rooms = new Map<string, RoomEntry>();
 const statusListeners = new Set<() => void>();
@@ -25,6 +31,7 @@ let socket: WebSocket | undefined;
 let storeId: string | undefined;
 /** Frames and removals are handled one after the other: positions and deletions must stay in order. */
 let queue = Promise.resolve();
+let queuedBytes = 0;
 
 export const isOnline = () => storeId !== undefined;
 
@@ -47,13 +54,19 @@ function connect() {
 	const current = new WebSocket(relayUrl);
 	socket = current;
 	let answerTimer: ReturnType<typeof setTimeout>;
-	let queuedFrames = 0;
+	let socketQueuedBytes = 0;
 
 	// Does not wait for the close event: without a network that takes minutes.
 	function drop() {
 		if (socket !== current) return;
 		socket = undefined;
 		storeId = undefined;
+		queuedBytes = Math.max(0, queuedBytes - socketQueuedBytes);
+		socketQueuedBytes = 0;
+		rooms.forEach(room => {
+			room.replaying = undefined;
+			room.pendingLast = 0;
+		});
 		clearInterval(heartbeat);
 		clearTimeout(answerTimer);
 		removeEventListener("offline", drop);
@@ -77,12 +90,19 @@ function connect() {
 	current.onclose = drop;
 	current.onmessage = ({ data }) => {
 		clearTimeout(answerTimer);
-		if (++queuedFrames > MAX_QUEUED_FRAMES) return drop();
+		const text = String(data);
+		const size = text.length;
+		if (socketQueuedBytes + size > MAX_QUEUED_BYTES) return drop();
+		socketQueuedBytes += size;
+		queuedBytes += size;
 		queue = queue
-			.then(() => handle(current, String(data)))
+			.then(() => handle(current, text))
 			.catch(error => console.error("Relay frame", error))
 			.finally(() => {
-				queuedFrames--;
+				if (socket === current) {
+					socketQueuedBytes = Math.max(0, socketQueuedBytes - size);
+					queuedBytes = Math.max(0, queuedBytes - size);
+				}
 			});
 	};
 }
@@ -98,7 +118,10 @@ async function handle(from: WebSocket, data: string) {
 		if (storeId !== undefined || id.length === 0 || id.length > 128) return;
 		storeId = id;
 		statusListeners.forEach(listener => listener());
-		for (const roomId of [...rooms.keys()]) await join(roomId, from);
+		// Queue each room join separately so incoming catch-up frames interleave and drain instead of backing up.
+		for (const roomId of [...rooms.keys()]) {
+			queue = queue.then(() => join(roomId, from)).catch(error => console.error("Relay join", error));
+		}
 	}
 	if (
 		type === "messages" &&
@@ -112,16 +135,37 @@ async function handle(from: WebSocket, data: string) {
 	}
 }
 
-async function replay(from: WebSocket, roomId: string, room: RoomEntry, messages: StoredMessage[]) {
+async function replay(
+	from: WebSocket,
+	currentStore: string,
+	roomId: string,
+	room: RoomEntry,
+	messages: StoredMessage[]
+) {
 	for (let i = 0; i < messages.length; i++) {
-		if (from !== socket || rooms.get(roomId) !== room || from.readyState !== WebSocket.OPEN) return;
+		if (
+			from !== socket ||
+			storeId !== currentStore ||
+			rooms.get(roomId) !== room ||
+			from.readyState !== WebSocket.OPEN
+		) {
+			return;
+		}
 		const { payload } = messages[i]!;
-		if (payload.length > MAX_PAYLOAD_LENGTH || !BASE64.test(payload)) continue;
 		send(["send", roomId, payload], from);
-		if ((i + 1) % RECOVERY_CHUNK === 0 && from.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES) {
-			while (from === socket && rooms.get(roomId) === room && from.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES) {
-				await new Promise(resolve => setTimeout(resolve, 25));
-			}
+		if ((i + 1) % RECOVERY_CHUNK === 0) {
+			// Yield so incoming echoes drain through the queue and pace uploads to match slow CPUs or uplinks.
+			do {
+				await new Promise(resolve => setTimeout(resolve, 10));
+				if (
+					from !== socket ||
+					storeId !== currentStore ||
+					rooms.get(roomId) !== room ||
+					from.readyState !== WebSocket.OPEN
+				) {
+					return;
+				}
+			} while (from.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES || queuedBytes > MAX_QUEUED_BYTES / 4);
 		}
 	}
 }
@@ -132,15 +176,23 @@ async function join(roomId: string, from = socket) {
 	// In this order: another tab may store something in between, and then the position must be the older one.
 	const position = await loadPosition(roomId);
 	await load(roomId, room);
-	if (!storeId || !from || from !== socket || rooms.get(roomId) !== room) return;
+	const currentStore = storeId;
+	if (!currentStore || !from || from !== socket || rooms.get(roomId) !== room) return;
 	const validCursor = position !== undefined && Number.isSafeInteger(position.last) && position.last >= 0;
-	const sameStore = validCursor && position.storeId === storeId;
+	const sameStore = validCursor && position.storeId === currentStore;
+	const toReplay = [...room.known.values()]
+		.filter(
+			({ payload, waiting }) =>
+				(waiting || !sameStore) && payload.length <= MAX_PAYLOAD_LENGTH && BASE64.test(payload)
+		)
+		.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.receivedAt - b.receivedAt);
+	if (!sameStore && toReplay.length > 0) {
+		room.replaying = new Set(toReplay.map(({ hash }) => hash));
+		room.pendingLast = 0;
+	}
 	send(["join", roomId, sameStore ? position.last : 0], from);
 	// A relay with another database may have lost messages: whoever still has them brings them back in arrival order.
-	const toReplay = [...room.known.values()]
-		.filter(({ waiting }) => waiting || !sameStore)
-		.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.receivedAt - b.receivedAt);
-	if (toReplay.length > 0) void replay(from, roomId, room, toReplay);
+	if (toReplay.length > 0) void replay(from, currentStore, roomId, room, toReplay);
 }
 
 /** Another tab may have stored or confirmed messages while this one had no connection. */
@@ -164,6 +216,7 @@ async function receive(from: WebSocket, roomId: string, last: number, payloads: 
 		if (typeof payload !== "string" || payload.length > MAX_PAYLOAD_LENGTH || !BASE64.test(payload)) continue;
 		const hash = await hashOf(payload);
 		if (rooms.get(roomId) !== room || storeId !== currentStore || from !== socket) return;
+		room.replaying?.delete(hash);
 		if (seenHashes.has(hash)) continue;
 		seenHashes.add(hash);
 		const known = room.known.get(hash);
@@ -183,8 +236,19 @@ async function receive(from: WebSocket, roomId: string, last: number, payloads: 
 		changed.push(message);
 	}
 	if (rooms.get(roomId) !== room || storeId !== currentStore || from !== socket) return;
-	// Position 0 confirms a message out of order.
-	const position = last > 0 ? { roomId, storeId: currentStore, last } : undefined;
+	// Position 0 confirms a message out of order. While replaying to a new store, defer saving storeId until all arrive.
+	let position: { roomId: string; storeId: string; last: number } | undefined;
+	if (room.replaying) {
+		if (last > 0) room.pendingLast = Math.max(room.pendingLast, last);
+		if (room.replaying.size === 0) {
+			room.replaying = undefined;
+			const finalLast = room.pendingLast;
+			room.pendingLast = 0;
+			if (finalLast > 0) position = { roomId, storeId: currentStore, last: finalLast };
+		}
+	} else if (last > 0) {
+		position = { roomId, storeId: currentStore, last };
+	}
 	if (changed.length > 0 || position) await saveMessages(changed, position);
 	if (rooms.get(roomId) !== room) return;
 	changed.forEach(message => room.known.set(message.hash, message));
@@ -218,7 +282,7 @@ export async function publish(roomId: string, payload: string) {
  * Resolves once the stored ones are through.
  */
 export async function subscribe(roomId: string, onMessage: Receive) {
-	const room: RoomEntry = { receive: onMessage, known: new Map() };
+	const room: RoomEntry = { receive: onMessage, known: new Map(), pendingLast: 0 };
 	rooms.set(roomId, room);
 	const task = queue.then(async () => {
 		if (rooms.get(roomId) === room) await join(roomId);

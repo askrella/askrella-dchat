@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { createConnection, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -322,5 +322,86 @@ test("slow readers are terminated on backpressure during catch-up", async () => 
 	} finally {
 		port = usual;
 		bounded.close();
+	}
+});
+
+test("default per-IP limit is off behind a reverse proxy and idle TCP sockets do not block WebSockets", async () => {
+	const proxied = startRelay({
+		port: 0,
+		host: "localhost",
+		file: join(folder, "proxied.sqlite"),
+		maxMegabytes: 64,
+		maxConnections: 6
+	});
+	await new Promise(resolve => proxied.web.once("listening", resolve));
+	const proxiedPort = (proxied.web.address() as AddressInfo).port;
+	const tcpSockets: ReturnType<typeof createConnection>[] = [];
+	const wsClients: WsClient[] = [];
+	try {
+		// Open 8 raw idle TCP connections (more than maxConnections=6); WebSockets must still be accepted.
+		for (let i = 0; i < 8; i++) {
+			const s = createConnection(proxiedPort, "localhost");
+			await new Promise<void>(resolve => s.once("connect", resolve));
+			tcpSockets.push(s);
+		}
+		// Open 6 WebSockets from the same proxy IP (default maxConnectionsPerIp=0 allows up to maxConnections).
+		for (let i = 0; i < 6; i++) {
+			const ws = new WsClient(`ws://localhost:${proxiedPort}`);
+			await new Promise<void>(resolve => ws.once("open", resolve));
+			wsClients.push(ws);
+		}
+		// 7th WebSocket is rejected by maxConnections.
+		await assert.rejects(
+			() =>
+				new Promise<void>((resolve, reject) => {
+					const extra = new WsClient(`ws://localhost:${proxiedPort}`);
+					extra.once("open", () => {
+						extra.close();
+						resolve();
+					});
+					extra.once("error", reject);
+				})
+		);
+	} finally {
+		wsClients.forEach(ws => ws.close());
+		tcpSockets.forEach(s => s.destroy());
+		proxied.close();
+	}
+});
+
+test("catch-up across many rooms drains cleanly without disconnecting slower readers", async () => {
+	const multi = startRelay({
+		port: 0,
+		host: "localhost",
+		file: join(folder, "multi.sqlite"),
+		maxMegabytes: 64,
+		maxBufferedBytes: 512_000
+	});
+	await new Promise(resolve => multi.web.once("listening", resolve));
+	const multiPort = (multi.web.address() as AddressInfo).port;
+	const usual = port;
+	port = multiPort;
+	try {
+		const seeder = await client();
+		const roomIds = Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(64, "7"));
+		const payload = btoa("m".repeat(30_000));
+		for (const r of roomIds) {
+			for (let j = 0; j < 4; j++) seeder.send(["send", r, btoa(`${r.slice(-2)}-${j}:`.padEnd(30_000, "m"))]);
+		}
+		await seeder.settled();
+
+		const reader = await client();
+		let closedEarly = false;
+		void reader.closed.then(() => {
+			closedEarly = true;
+		});
+		for (const r of roomIds) reader.send(["join", r, 0]);
+		await reader.until(() => reader.payloads().length >= roomIds.length * 4);
+		assert.equal(closedEarly, false);
+		assert.equal(reader.payloads().length, roomIds.length * 4);
+		void payload;
+	} finally {
+		port = usual;
+		multi.close();
 	}
 });

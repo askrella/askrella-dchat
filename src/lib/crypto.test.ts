@@ -139,9 +139,13 @@ test("author names strip directional overrides and invisible blanks and cannot b
 	const blankSuffixed = await decryptMessage(room, await encryptMessage(room, ada, "Mina\u2800\u200b", "hi"));
 	assert.equal(blankSuffixed?.author, "Mina");
 
+	// Persian ZWNJ stays visible in real names, while standalone ZWNJ/ZWJ/fillers are rejected.
+	const persian = await decryptMessage(room, await encryptMessage(room, ada, "علی\u200cرضا", "hi"));
+	assert.equal(persian?.author, "علی\u200cرضا");
+
 	const onlyInvisible = await decryptMessage(room, await encryptMessage(room, ada, " \u2800\u202e\u200b ", "hi"));
 	assert.equal(onlyInvisible, null);
-	for (const blank of ["\u00ad", "\u034f", "\u200d", "\ufe0f"]) {
+	for (const blank of ["\u00ad", "\u034f", "\u200c", "\u200d", "\u3164", "\ufe0f"]) {
 		assert.equal(await decryptMessage(room, await encryptMessage(room, ada, blank, "hi")), null);
 	}
 });

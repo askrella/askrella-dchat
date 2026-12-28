@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	cleanAuthorName,
 	createSecret,
 	isSecret,
 	isValidRoomName,
@@ -52,4 +53,13 @@ test("invalid room names with control characters or excessive length are rejecte
 	assert.ok(!isValidRoomName("Friday-dinner\0"));
 	assert.ok(!isValidRoomName("line\nbreak"));
 	assert.ok(!isValidRoomName("a".repeat(MAX_ROOM_NAME_LENGTH + 1)));
+});
+
+test("cleanAuthorName preserves visible names including Persian ZWNJ and rejects invisible-only input", () => {
+	assert.equal(cleanAuthorName("  Ada  "), "Ada");
+	assert.equal(cleanAuthorName("علی\u200cرضا"), "علی\u200cرضا");
+	assert.equal(cleanAuthorName("\u202eaniM"), "aniM");
+	for (const invisible of ["", "   ", "\u3164", "\u2800", "\u200e", "\u200c", "\u200d", "\u00ad"]) {
+		assert.equal(cleanAuthorName(invisible), "", JSON.stringify(invisible));
+	}
 });
